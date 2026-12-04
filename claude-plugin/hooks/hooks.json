@@ -1,5 +1,5 @@
 {
-  "description": "agy-fast: compact workspace snapshot (git branch/status, top-level layout) at session start.",
+  "description": "agy-fast: compact workspace snapshot (project manifests, top-level layout; git section opt-in via AGY_FAST_SNAPSHOT_GIT=on) at session start.",
   "hooks": {
     "SessionStart": [
       {
