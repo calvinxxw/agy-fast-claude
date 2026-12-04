@@ -153,12 +153,34 @@ describe("session-start hook", () => {
       assert.equal(parsed?.hookSpecificOutput?.hookEventName, "SessionStart");
       const ctx: string = parsed?.hookSpecificOutput?.additionalContext;
       assert.equal(typeof ctx, "string");
-      assert.match(ctx, /Git: branch/);
+      // Claude Code injects its own gitStatus; the snapshot keeps only layout/manifests.
+      assert.doesNotMatch(ctx, /Git: branch/);
+      assert.match(ctx, /dirty\.ts|package\.json/);
       assert.match(ctx, /mcp__plugin_agy-fast_fast__/);
       assert.doesNotMatch(ctx, /\[agy-fast compat\]/);
       // Updater stays off under Claude Code: no update state is written to the cache dir.
       const cacheEntries = await fs.readdir(cacheDir);
       assert.ok(!cacheEntries.some((f) => /update/i.test(f)), `unexpected: ${cacheEntries.join(",")}`);
+    } finally {
+      await fs.rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it("restores the git section under Claude Code with AGY_FAST_SNAPSHOT_GIT=on", async () => {
+    const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-claude-cache-"));
+    try {
+      const res = await runHook(
+        JSON.stringify({ cwd: gitDir, hook_event_name: "SessionStart", source: "startup" }),
+        {
+          CLAUDE_PLUGIN_ROOT: path.resolve(process.cwd()),
+          CLAUDE_PLUGIN_DATA: cacheDir,
+          AGY_FAST_SNAPSHOT_GIT: "on",
+        },
+      );
+      assert.equal(res.code, 0);
+      const ctx: string = JSON.parse(res.stdout)?.hookSpecificOutput?.additionalContext;
+      assert.match(ctx, /Git: branch/);
+      assert.match(ctx, /feat: initial setup/);
     } finally {
       await fs.rm(cacheDir, { recursive: true, force: true });
     }

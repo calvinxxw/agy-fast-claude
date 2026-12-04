@@ -10,6 +10,7 @@ import {
   CLAUDE_CODE_INLINE_MAX_BYTES,
   isClaudeCodeHost,
   resolveInlineMaxBytes,
+  resolveSnapshotIncludesGit,
   spillInspectHint,
 } from "../src/utils/claude-host.js";
 import { isInstalledPluginPath } from "../src/utils/session-workspace.js";
@@ -99,6 +100,16 @@ describe("claude-host: env defaults", () => {
     const env2: NodeJS.ProcessEnv = { AGY_FAST_HOST_AGENT: "claude-code", AGY_FAST_CACHE_DIR: custom };
     applyClaudeCodeEnvDefaults(env2, NO_ARGV);
     assert.equal(env2.AGY_FAST_CACHE_DIR, custom);
+  });
+});
+
+describe("claude-host: snapshot git section", () => {
+  it("defaults off under Claude Code, on elsewhere, and honours AGY_FAST_SNAPSHOT_GIT", () => {
+    assert.equal(resolveSnapshotIncludesGit(true, {}), false);
+    assert.equal(resolveSnapshotIncludesGit(false, {}), true);
+    assert.equal(resolveSnapshotIncludesGit(true, { AGY_FAST_SNAPSHOT_GIT: "on" }), true);
+    assert.equal(resolveSnapshotIncludesGit(false, { AGY_FAST_SNAPSHOT_GIT: "OFF" }), false);
+    assert.equal(resolveSnapshotIncludesGit(true, { AGY_FAST_SNAPSHOT_GIT: "bogus" }), false);
   });
 });
 

@@ -43,6 +43,12 @@ function homeDir(env) {
 function isUsableAbsolute(p) {
   return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
 }
+function resolveSnapshotIncludesGit(claudeHost, env = process.env) {
+  const raw = env.AGY_FAST_SNAPSHOT_GIT?.trim().toLowerCase();
+  if (raw && ["on", "1", "true", "yes"].includes(raw)) return true;
+  if (raw && ["off", "0", "false", "no"].includes(raw)) return false;
+  return !claudeHost;
+}
 function applyClaudeCodeEnvDefaults(env = process.env, argv = process.argv) {
   if (!isClaudeCodeHost(env, argv)) return false;
   env.AGY_FAST_HOST_AGENT ??= CLAUDE_CODE_HOST_AGENT;
@@ -1626,7 +1632,7 @@ async function buildWorkspaceSnapshot(workspaceDir, options = {}) {
   const scanDeadline = performance.now() + scanTimeoutMs;
   const statRes = await raceWithDeadline(fs.stat(workspaceDir), scanDeadline);
   if (!statRes.ok || !statRes.value.isDirectory()) return null;
-  const gitPromise = getGitSummary(workspaceDir, gitTimeoutMs, options.gitExec);
+  const gitPromise = options.includeGit === false ? Promise.resolve(null) : getGitSummary(workspaceDir, gitTimeoutMs, options.gitExec);
   const [isHomeRoot, topRes] = await Promise.all([
     isHomeOrSystemRoot(workspaceDir, scanDeadline),
     raceWithDeadline(
@@ -2264,7 +2270,8 @@ async function main() {
       buildWorkspaceSnapshot(workspaceDir, {
         maxChars: MAX_SNAPSHOT_BYTES,
         maxBytes: MAX_SNAPSHOT_BYTES,
-        gitTimeoutMs: 800
+        gitTimeoutMs: 800,
+        includeGit: resolveSnapshotIncludesGit(claudeHost)
       }),
       // GEMINI.md/AGENTS.md 24 KB limit is an Antigravity rule-loader constraint only.
       claudeHost ? Promise.resolve([]) : detectOversizedWorkspaceRuleFiles(workspaceDir).catch(() => [])

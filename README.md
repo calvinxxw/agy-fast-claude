@@ -52,7 +52,7 @@ For a local checkout: `claude --plugin-dir /path/to/agy-fast-claude/claude-plugi
 | Piece | Under Claude Code |
 | :--- | :--- |
 | MCP tools | `mcp__plugin_agy-fast_fast__{batch_search,apply_edits,quick_outline,read_slices,run_checks}` |
-| SessionStart | Workspace snapshot + one-line routing hint via `hookSpecificOutput.additionalContext` |
+| SessionStart | Workspace layout/manifest snapshot + one-line routing hint via `hookSpecificOutput.additionalContext`; the git section is omitted because Claude Code injects its own gitStatus (`AGY_FAST_SNAPSHOT_GIT=on` restores it) |
 | Routing rules | The `agy-fast` skill (replaces `rules/AGENTS.md`, which Claude Code does not load) |
 | Cache / spills | `$CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast` (not `~/.gemini`) |
 | Updates | `/plugin update`; the self-updater is forced off |

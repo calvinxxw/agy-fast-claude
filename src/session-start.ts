@@ -22,7 +22,7 @@ import {
   spawnBackgroundUpdateCheck,
   writeUpdateState,
 } from "./utils/updater-core.js";
-import { applyClaudeCodeEnvDefaults } from "./utils/claude-host.js";
+import { applyClaudeCodeEnvDefaults, resolveSnapshotIncludesGit } from "./utils/claude-host.js";
 
 interface SessionStartPayload {
   cwd?: string;
@@ -192,6 +192,7 @@ async function main(): Promise<void> {
         maxChars: MAX_SNAPSHOT_BYTES,
         maxBytes: MAX_SNAPSHOT_BYTES,
         gitTimeoutMs: 800,
+        includeGit: resolveSnapshotIncludesGit(claudeHost),
       }),
       // GEMINI.md/AGENTS.md 24 KB limit is an Antigravity rule-loader constraint only.
       claudeHost

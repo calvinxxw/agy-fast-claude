@@ -61,3 +61,4 @@ node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli edit --best-effort --
 | `AGY_FAST_CACHE_DIR` | `$CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast` | Spill files and config |
 | `AGY_FAST_AUTO_UPDATE` | `off` | Updates come from `/plugin update`, never the self-updater |
 | `AGY_FAST_TOOLS` | all | Comma list to register only some tools |
+| `AGY_FAST_SNAPSHOT_GIT` | `off` | `on` adds git branch/status/commits to the SessionStart snapshot (Claude Code already injects its own gitStatus) |

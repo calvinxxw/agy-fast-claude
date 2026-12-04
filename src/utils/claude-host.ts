@@ -78,6 +78,21 @@ function isUsableAbsolute(p: string | undefined): p is string {
 }
 
 /**
+ * Whether the SessionStart snapshot should carry the git section. Claude Code already injects
+ * its own gitStatus (branch, status, recent commits) into every session, so under Claude Code
+ * the section defaults to off. `AGY_FAST_SNAPSHOT_GIT=on|off` overrides either way.
+ */
+export function resolveSnapshotIncludesGit(
+  claudeHost: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.AGY_FAST_SNAPSHOT_GIT?.trim().toLowerCase();
+  if (raw && ["on", "1", "true", "yes"].includes(raw)) return true;
+  if (raw && ["off", "0", "false", "no"].includes(raw)) return false;
+  return !claudeHost;
+}
+
+/**
  * Fills in Claude Code defaults without overriding anything the user set explicitly.
  * Call it at process entry, before any tool runs. No-op outside Claude Code.
  */

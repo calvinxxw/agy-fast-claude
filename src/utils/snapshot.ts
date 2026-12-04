@@ -107,6 +107,8 @@ export interface SnapshotOptions {
   gitTimeoutMs?: number;
   scanTimeoutMs?: number;
   gitExec?: typeof execBinaryAsync;
+  /** Include the git branch/status/commits section (default true). */
+  includeGit?: boolean;
 }
 
 const HARDENED_GIT_BASE_ARGS = [
@@ -1161,7 +1163,10 @@ export async function buildWorkspaceSnapshot(
   if (!statRes.ok || !statRes.value.isDirectory()) return null;
 
   // Start git summary in parallel with home-root detection and shared root readdir
-  const gitPromise = getGitSummary(workspaceDir, gitTimeoutMs, options.gitExec);
+  const gitPromise =
+    options.includeGit === false
+      ? Promise.resolve(null)
+      : getGitSummary(workspaceDir, gitTimeoutMs, options.gitExec);
   const [isHomeRoot, topRes] = await Promise.all([
     isHomeOrSystemRoot(workspaceDir, scanDeadline),
     raceWithDeadline(
