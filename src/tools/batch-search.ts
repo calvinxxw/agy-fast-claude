@@ -29,6 +29,9 @@ import {
   fitSectionsToByteBudget,
   sliceSafeChars,
 } from "../utils/output-filter.js";
+import { HOST_TERMS } from "../utils/claude-host.js";
+
+const SEARCH_FALLBACK_ADVICE = `split into smaller queries or use a single compound read-only ${HOST_TERMS.shell} command.`;
 import { reserveSpill } from "../utils/spill.js";
 
 export type SearchQueryType = "text" | "regex" | "glob" | "fuzzy" | "git";
@@ -2485,8 +2488,7 @@ export async function runBatchSearch(
               expected: "an array of query objects",
             },
           ],
-          fallbackAdvice:
-            "split into smaller queries or use a single compound read-only run_command.",
+          fallbackAdvice: SEARCH_FALLBACK_ADVICE,
         }),
         isError: true,
       };
@@ -2532,13 +2534,15 @@ export async function runBatchSearch(
         header: "Validation failed",
         toolName: "batch_search",
         items: corruptedQueries,
-        fallbackAdvice:
-          "split into smaller queries or use a single compound read-only run_command.",
+        fallbackAdvice: SEARCH_FALLBACK_ADVICE,
       }),
       isError: true,
     };
   }
-  const queries = rawQueries as unknown as SearchQuery[];
+  // A query without `type` is a regex, as Grep's pattern is: hosts that know Grep leave it out.
+  const queries = (rawQueries as unknown as SearchQuery[]).map((q) =>
+    q.type === undefined || (q.type as string) === "" ? { ...q, type: "regex" as const } : q,
+  );
 
   const baseCwd = resolvePath(input.cwd || process.cwd());
   try {

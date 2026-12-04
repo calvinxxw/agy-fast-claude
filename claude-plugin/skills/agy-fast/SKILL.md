@@ -5,7 +5,7 @@ description: Use when a turn needs 2+ searches, 2+ edit hunks or files, an outli
 
 # agy-fast for Claude Code
 
-The MCP server `fast` exposes five tools as `mcp__plugin_agy-fast_fast__<tool>`. Each one packs N operations into one call: fewer round trips, one result.
+The MCP server `fast` exposes five tools as `mcp__plugin_agy-fast_fast__<tool>`. Each one packs N operations into one call: fewer round trips, one result. Its MCP server instructions (always in the system prompt) carry the short routing and call shapes; this skill is the long form.
 
 ## Routing
 
@@ -13,8 +13,8 @@ The MCP server `fast` exposes five tools as `mcp__plugin_agy-fast_fast__<tool>`.
 | :--- | :--- |
 | 1 search | built-in `Grep` / `Glob` |
 | ≥2 text/regex/glob/fuzzy/read-only `git` queries in the same turn | `batch_search` — pack them all in one call; start broad with `outputMode: "files_with_matches"` or `"count"` |
-| Known file, known range, or file ≤800 lines | built-in `Read` (use `offset`/`limit` on big files — context-mode denies unbounded Reads of large files) |
-| Unknown file >800 lines, or ≥3 unknown files >300 lines | `quick_outline` (max 40 paths), then `Read(offset, limit)` on the ranges it names |
+| Known file and range | built-in `Read(offset, limit)` of ~60 lines — context-mode replaces any built-in tool result over 4 KB (Read included) |
+| Unknown file over ~300 lines | `quick_outline` (max 40 paths), then `read_slices` or short `Read(offset, limit)` ranges it names |
 | A few tiny (≤120 line) slices alongside outlines | `read_slices` |
 | 1 hunk in 1 file | built-in `Edit` |
 | ≥2 hunks in one file, ≥2 files, or edit + verify | `apply_edits` (`bestEffort: true` for ≥3 files; omit `startLine`/`endLine` for unique targets; `verify: "<fast check>"`) |
@@ -27,10 +27,11 @@ Always pass `cwd` when working outside the project root. Never call `apply_edits
 
 Both plugins are designed to cut context use; they split the work like this:
 
-- **agy-fast owns batching** (many small operations → one call). **context-mode owns big raw output** (logs, large JSON, web pages, files you need to analyze rather than read).
-- agy-fast results are capped at **3,800 UTF-8 bytes** under Claude Code (`AGY_FAST_INLINE_MAX_BYTES`). context-mode's PostToolUse hook rewrites any `mcp__*` result over 4,096 bytes into an excerpt + `ctx_search(...)` pointer; staying under it means agy-fast output arrives exactly as agy-fast formatted it, with no double truncation.
+- **agy-fast owns batching on the working tree** (edits, searches, outlines, pass/fail checks → one call). **context-mode owns big raw output** (logs, large JSON, web pages, one long command's full output you need to analyze rather than read).
+- They overlap in one place: `ctx_batch` also runs several commands and queries. It answers questions over the indexed output; use it when you want facts out of command output. Use `batch_search` when you want the matches themselves and `run_checks` when you want pass/fail plus failures.
+- agy-fast results are capped at **3,800 UTF-8 bytes** under Claude Code (`AGY_FAST_INLINE_MAX_BYTES`). context-mode's PostToolUse hook rewrites any result over 4,096 bytes — from `mcp__*` tools and from Bash, Read, Grep and the other built-ins alike — into an excerpt + `ctx_search(...)` pointer; staying under it means agy-fast output arrives exactly as agy-fast formatted it, with no double truncation.
 - When agy-fast truncates, it ends with `[Full output saved: <path> …]`. Inspect that file with `Read(offset, limit)` or `batch_search` with `path: "<path>"` — or, to count/filter it, with `ctx_execute` reading the literal path inside the code (e.g. `fs.readFileSync("<path>")`). Do not pass it as `ctx_execute`'s `file:` argument: spill files live outside the project (under the plugin data dir), and context-mode refuses `file:` paths outside the project and added folders. Do not `Read` it whole: context-mode will deny it.
-- **Builds and long test suites**: context-mode may deny a build command in `Bash` and point to `ctx_execute`. Use `run_checks` when you only need pass/fail + failures for several commands; use `ctx_execute` when you need to dig through one command's full output.
+- **Builds and long test suites**: in the main session context-mode lets a build run in `Bash` and cuts output over 4 KB to an excerpt (a subagent's build is rerouted). Use `run_checks` when you only need pass/fail + failures for several commands; use `ctx_execute` when you need to dig through one command's full output.
 - Prefer `ctx_search` for content already indexed by context-mode; prefer `batch_search` for fresh queries against the working tree.
 
 ## Workers / subagents
@@ -48,7 +49,7 @@ node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli edit --best-effort --
 ## Schemas (short)
 
 - `batch_search`: `{ cwd?, queries: [{ type: "text"|"regex"|"glob"|"fuzzy"|"git", pattern, path?, glob?, fileType?, multiline?, outputMode?: "content"|"files_with_matches"|"count", sortBy?, caseSensitive?, contextLines?: 0..10, maxResults?: 1..200 }], maxChars? }` (1–20 queries; `glob` needs a pattern such as `"*"`; git is read-only)
-- `apply_edits`: `{ cwd?, edits: [{ path, hunks?: [{ target, replacement, startLine?, endLine?, replaceAll? }], create?: string, overwrite?: boolean }], dryRun?, bestEffort?, diff?, verify?: string, verifyTimeoutSec?, maxVerifyChars? }` (1–50 files; `create` XOR `hunks`)
+- `apply_edits`: `{ cwd?, edits: [{ path, hunks?: [{ target, replacement, startLine?, endLine?, replaceAll? }], create?: string, overwrite?: boolean }], dryRun?, bestEffort?, diff?, verify?: string, verifyTimeoutSec?, maxVerifyChars? }` (1–50 files; `create` XOR `hunks`; an entry in the built-in Edit shape `{ file_path|path, old_string, new_string, replace_all? }` counts as one hunk)
 - `quick_outline`: `{ cwd?, paths: string[], maxChars? }` (max 40)
 - `read_slices`: `{ cwd?, outlines?: string[], slices?: [{ path, ranges: [[start, end], ...] }], lineRanges?: ["path:s-e,s2-e2"], maxChars? }`
 - `run_checks`: `{ cwd?, commands: [{ name?, command, cwd?, timeoutSec? }], concurrency?: 1..8, timeoutSec?, outputMode?: "compact"|"full", maxChars? }` (1–12)

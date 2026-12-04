@@ -29,6 +29,7 @@ import {
   truncateHeadTailWithByteNotice,
   truncateWithByteNotice,
 } from "../utils/output-filter.js";
+import { HOST_TERMS } from "../utils/claude-host.js";
 import { reserveSpill } from "../utils/spill.js";
 
 export interface EditHunk {
@@ -1544,6 +1545,60 @@ function resolveHunkFieldWithAliases(
   return { ok: true, value: firstVal };
 }
 
+/** Fields of a file entry itself. */
+const EDIT_ENTRY_KEYS: ReadonlySet<string> = new Set(["path", "file_path", "hunks", "create", "overwrite"]);
+/**
+ * Hunk fields that may sit directly on an entry, as in Claude Code's built-in Edit tool
+ * ({file_path, old_string, new_string, replace_all}): such an entry is one hunk. Models reach
+ * for that shape first, so it is accepted instead of failing on it.
+ */
+const ENTRY_HUNK_KEYS: ReadonlySet<string> = new Set([
+  "target",
+  "replacement",
+  "old_string",
+  "new_string",
+  "oldText",
+  "newText",
+  "startLine",
+  "endLine",
+  "replaceAll",
+  "replace_all",
+]);
+const EDIT_ENTRY_SHAPE_HINT =
+  "use hunks:[{target, replacement}] (or old_string/new_string on the entry for one hunk)";
+
+/** Shape problems of one raw entry, plus its single hunk when it uses the Edit-tool shape. */
+function resolveEntryShape(rawEntry: Record<string, unknown>): {
+  shapeErrors: string[];
+  entryHunk?: Record<string, unknown>;
+} {
+  const keys = Object.keys(rawEntry);
+  const shapeErrors: string[] = [];
+  const unknown = keys.filter((k) => !EDIT_ENTRY_KEYS.has(k) && !ENTRY_HUNK_KEYS.has(k));
+  if (unknown.length > 0) {
+    shapeErrors.push(
+      `unknown field(s) ${unknown.map((k) => `'${k}'`).join(", ")}; ${EDIT_ENTRY_SHAPE_HINT}`,
+    );
+  }
+  const hunkKeys = keys.filter((k) => ENTRY_HUNK_KEYS.has(k));
+  if (hunkKeys.length === 0) return { shapeErrors };
+  if (rawEntry.hunks !== undefined || rawEntry.create !== undefined) {
+    shapeErrors.push(
+      `field(s) ${hunkKeys.map((k) => `'${k}'`).join(", ")} belong inside hunks[] when 'hunks' or 'create' is given`,
+    );
+    return { shapeErrors };
+  }
+  const entryHunk: Record<string, unknown> = {};
+  for (const k of hunkKeys) {
+    if (k === "replace_all") {
+      if (!hunkKeys.includes("replaceAll")) entryHunk.replaceAll = rawEntry[k];
+    } else {
+      entryHunk[k] = rawEntry[k];
+    }
+  }
+  return { shapeErrors, entryHunk };
+}
+
 function normalizeEditHunk(
   rawHunk: Record<string, unknown>,
 ): { ok: true; hunk: EditHunk } | { ok: false; errors: string[] } {
@@ -2148,7 +2203,7 @@ function packCompactDiffsWithinBudget(diffBlocks: string[], maxBytes: number): s
   }
 
   const footer =
-    "\n... [diff truncated to fit 8800B budget; line stats above remain complete]";
+    `\n... [diff truncated to fit ${HOST_TERMS.inlineMaxBytes}B budget; line stats above remain complete]`;
   const contentBudget = maxBytes - Buffer.byteLength(footer, "utf8");
   if (contentBudget < 80) return "";
 
@@ -2199,7 +2254,7 @@ function packCompactDiffsWithinBudget(diffBlocks: string[], maxBytes: number): s
 
   if (kept.length === 0) {
     return truncated
-      ? "... [diff omitted to fit 8800B budget; line stats above remain complete]"
+      ? `... [diff omitted to fit ${HOST_TERMS.inlineMaxBytes}B budget; line stats above remain complete]`
       : "";
   }
   return truncated ? `${kept.join("\n")}${footer}` : kept.join("\n");
@@ -2258,7 +2313,12 @@ export async function runApplyEdits(
   // Detect nested-JSON serialization corruption (e.g. edits: [true], [false, true], [null], or hunks: [true])
   // before regular validation so the caller immediately falls back instead of retrying in a loop.
   const corruptedItems: CorruptedItem[] = [];
-  const normalizedEdits: Array<FileEdit & { hunkAliasErrors?: Array<{ hunkIndex: number; message: string }> }> = [];
+  const normalizedEdits: Array<
+    FileEdit & {
+      hunkAliasErrors?: Array<{ hunkIndex: number; message: string }>;
+      shapeErrors?: string[];
+    }
+  > = [];
   for (let i = 0; i < rawEdits.length; i++) {
     const rawEntry = rawEdits[i];
     if (!isPlainObject(rawEntry)) {
@@ -2267,6 +2327,15 @@ export async function runApplyEdits(
     }
     let normalizedHunks: EditHunk[] | undefined;
     const hunkAliasErrors: Array<{ hunkIndex: number; message: string }> = [];
+    const { shapeErrors, entryHunk } = resolveEntryShape(rawEntry);
+    if (entryHunk) {
+      const normRes = normalizeEditHunk(entryHunk);
+      if (normRes.ok) {
+        normalizedHunks = [normRes.hunk];
+      } else {
+        for (const message of normRes.errors) hunkAliasErrors.push({ hunkIndex: 0, message });
+      }
+    }
     if (rawEntry.hunks !== undefined) {
       const parsedHunks = parseMaybeJsonArray(rawEntry.hunks);
       if (!parsedHunks.ok) {
@@ -2303,11 +2372,12 @@ export async function runApplyEdits(
       normalizedHunks = resolvedHunks;
     }
     normalizedEdits.push({
-      path: rawEntry.path as string,
+      path: (rawEntry.path ?? rawEntry.file_path) as string,
       hunks: normalizedHunks,
       create: rawEntry.create as string | undefined,
       overwrite: rawEntry.overwrite as boolean | undefined,
       ...(hunkAliasErrors.length > 0 ? { hunkAliasErrors } : {}),
+      ...(shapeErrors.length > 0 ? { shapeErrors } : {}),
     });
   }
   if (corruptedItems.length > 0) {
@@ -2428,6 +2498,9 @@ export async function runApplyEdits(
     const entry = normalizedEdits[i]!;
     if (typeof entry.path !== "string" || !entry.path.trim()) {
       errors.push(`edits[${i}]: 'path' must be a non-empty string`);
+      for (const message of entry.shapeErrors ?? []) {
+        errors.push(`edits[${i}]: ${message}`);
+      }
       if (entry.hunkAliasErrors) {
         for (const err of entry.hunkAliasErrors) {
           errors.push(`edits[${i}] hunk #${err.hunkIndex + 1}: ${err.message}`);
@@ -2439,35 +2512,39 @@ export async function runApplyEdits(
     const absPath = resolvePath(entry.path, baseCwd);
     const writeTargetPath = await canonicalizeTargetPath(absPath);
     const relPath = toPosixPath(path.relative(baseCwd, absPath)) || path.basename(absPath);
-    if (entry.hunkAliasErrors && entry.hunkAliasErrors.length > 0) {
-      for (const err of entry.hunkAliasErrors) {
-        errors.push(`${relPath} hunk #${err.hunkIndex + 1}: ${err.message}`);
-      }
-      continue;
+    // Collect every problem of this entry before giving up on it: reporting only the first one
+    // (e.g. the cwd guard) hid shape errors until the next attempt.
+    const entryErrors: string[] = [];
+    for (const message of entry.shapeErrors ?? []) {
+      entryErrors.push(`${relPath}: ${message}`);
+    }
+    for (const err of entry.hunkAliasErrors ?? []) {
+      entryErrors.push(`${relPath} hunk #${err.hunkIndex + 1}: ${err.message}`);
     }
     if (
       !allowOutsideCwd &&
       (!isPathWithinDir(absPath, baseCwd) ||
         !isPathWithinDir(writeTargetPath, canonicalBaseCwd))
     ) {
-      errors.push(
+      entryErrors.push(
         `${relPath}: refusing to write outside workspace cwd (${baseCwd}). Pass the target project's 'cwd' explicitly, or set AGY_FAST_ALLOW_OUTSIDE_CWD=1 if cross-workspace writes are intentional`,
       );
-      continue;
     }
     if (isGitInternalPath(absPath) || isGitInternalPath(writeTargetPath)) {
-      errors.push(`${relPath}: refusing to modify Git internal metadata path (.git)`);
-      continue;
+      entryErrors.push(`${relPath}: refusing to modify Git internal metadata path (.git)`);
     }
     const hasCreate = typeof entry.create === "string";
     const hasHunks = Array.isArray(entry.hunks) && entry.hunks.length > 0;
-
-    if (!hasCreate && !hasHunks) {
-      errors.push(`${relPath}: must specify either non-empty 'hunks' or 'create'`);
-      continue;
+    // A shape error already says what the entry should look like.
+    if (!entry.shapeErrors && !entry.hunkAliasErrors) {
+      if (!hasCreate && !hasHunks) {
+        entryErrors.push(`${relPath}: must specify either non-empty 'hunks' or 'create'`);
+      } else if (hasCreate && hasHunks) {
+        entryErrors.push(`${relPath}: cannot specify both 'create' and 'hunks' on the same entry`);
+      }
     }
-    if (hasCreate && hasHunks) {
-      errors.push(`${relPath}: cannot specify both 'create' and 'hunks' on the same entry`);
+    if (entryErrors.length > 0) {
+      errors.push(...entryErrors);
       continue;
     }
 

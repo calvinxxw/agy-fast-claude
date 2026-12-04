@@ -27,6 +27,9 @@ import {
   truncateWithNotice,
   type PreparedCompactCommandOutput,
 } from "../utils/output-filter.js";
+import { HOST_TERMS } from "../utils/claude-host.js";
+
+const SHELL_FALLBACK_ADVICE = `immediately fall back to a single compound ${HOST_TERMS.shell} call.`;
 import { reserveSpill } from "../utils/spill.js";
 
 export interface CheckCommandSpec {
@@ -216,7 +219,7 @@ export async function runChecks(
               expected: "an array of command specs",
             },
           ],
-          fallbackAdvice: "immediately fall back to a single compound run_command call.",
+          fallbackAdvice: SHELL_FALLBACK_ADVICE,
         }),
         isError: true,
       };
@@ -263,7 +266,7 @@ export async function runChecks(
         header: "Validation failed",
         toolName: "run_checks",
         items: corruptedCommands,
-        fallbackAdvice: "immediately fall back to a single compound run_command call.",
+        fallbackAdvice: SHELL_FALLBACK_ADVICE,
       }),
       isError: true,
     };

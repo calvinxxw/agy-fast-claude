@@ -124,32 +124,87 @@ export function applyClaudeCodeEnvDefaults(
   return true;
 }
 
-const DESCRIPTION_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/ ?Absolute cwd if no roots\/list \(Desktop 2\.0 Hub\)\./g, " cwd defaults to the project root."],
-  [/ ?Absolute cwd if no roots\/list \(Desktop 2\.0 Hub\);/g, " cwd defaults to the project root;"],
-  [/parallel ranged read_file\(StartLine, EndLine\)/g, "parallel Read(offset, limit)"],
-  [/parallel read_file\(StartLine, EndLine\) if available \(agy: 46KB\/call, no remote check\)/g, "parallel Read(offset, limit)"],
-  [/read_file\(StartLine, EndLine\)/g, "Read(offset, limit)"],
-  [/prefer run_command/g, "prefer Bash"],
-  [/ \(agy drops results at 180s; commands that cannot start are marked not run\)/g, " (commands that cannot start are marked not run)"],
-];
+/**
+ * Every model-facing string that depends on the host (tool descriptions, runtime tips,
+ * fallback advice, budget notes) is built from these terms. Nothing is written in one host's
+ * vocabulary and rewritten afterwards: a string that skipped a rewrite used to reach Claude
+ * Code models as Antigravity advice (`read_file`, `run_command`, "8.8KB", "46KB/call").
+ */
+export interface HostTerms {
+  readonly claudeCode: boolean;
+  /** Inline result ceiling in UTF-8 bytes. */
+  readonly inlineMaxBytes: number;
+  /** Short label for the ceiling, e.g. "3.8KB". */
+  readonly capLabel: string;
+  /** The host's own ranged-read tool call. */
+  readonly rangedRead: string;
+  /** The host's own shell tool. */
+  readonly shell: string;
+  /** How an omitted `cwd` resolves (no trailing punctuation). */
+  readonly cwdNote: string;
+  /** read_slices description: what to use instead for many known lines. */
+  readonly bulkReadAdvice: string;
+  /** Runtime tip when slices were cut to fit the inline ceiling. */
+  readonly sliceTruncationTip: string;
+}
+
+export function resolveHostTerms(
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+): HostTerms {
+  const inlineMaxBytes = resolveInlineMaxBytes(env, argv);
+  const capLabel = `${(inlineMaxBytes / 1000).toFixed(1)}KB`;
+  if (isClaudeCodeHost(env, argv)) {
+    // Hooks such as context-mode replace any built-in tool result over 4 KB (Read included),
+    // so long Read ranges are no cheaper than slices here: keep each one short.
+    const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+    return {
+      claudeCode: true,
+      inlineMaxBytes,
+      capLabel,
+      rangedRead: "Read(offset, limit)",
+      shell: "Bash",
+      cwdNote: "cwd defaults to the project root; set it for paths outside",
+      bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+      sliceTruncationTip: `\n[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`,
+    };
+  }
+  return {
+    claudeCode: false,
+    inlineMaxBytes,
+    capLabel,
+    rangedRead: "read_file(StartLine, EndLine)",
+    shell: "run_command",
+    cwdNote: "Absolute cwd if no roots/list (Desktop 2.0 Hub)",
+    bulkReadAdvice:
+      "For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check).",
+    sliceTruncationTip: `\n[tip: MCP responses are hard-capped <=${capLabel} inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]`,
+  };
+}
+
+/** Terms for this process, resolved once at load (like the inline ceiling itself). */
+export const HOST_TERMS: HostTerms = resolveHostTerms();
 
 /**
- * Rewrites Antigravity-specific wording in MCP tool descriptions for Claude Code and states
- * the real inline ceiling instead of the hard-coded 8800 B.
+ * MCP `instructions` for Claude Code. Claude Code keeps every server's instructions in the
+ * system prompt even while the tools themselves are deferred, so this is the one channel that
+ * is always visible: it carries the routing, the split with context-mode and each call shape.
+ * Without it the model only saw context-mode's routing (which never names agy-fast) and had to
+ * guess argument shapes for agy-fast's deferred tools.
  */
-export function adaptToolDescriptionForClaude(description: string, inlineMaxBytes: number): string {
-  let out = description;
-  for (const [re, replacement] of DESCRIPTION_REWRITES) out = out.replace(re, replacement);
-  return out
-    .replace(/8800B UTF-8 max/g, `${inlineMaxBytes}B UTF-8 max`)
-    .replace(/8800 UTF-8 bytes total/g, `${inlineMaxBytes} UTF-8 bytes total`)
-    .replace(/\(8800B UTF-8 max\)/g, `(${inlineMaxBytes}B UTF-8 max)`);
+export function claudeCodeServerInstructions(terms: HostTerms): string {
+  return [
+    `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
+    "- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:\"<cmd>\"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.",
+    "- >=2 searches in one turn: batch_search {cwd?, queries:[{type:\"text\"|\"regex\"|\"glob\"|\"fuzzy\"|\"git\", pattern, path?, outputMode?:\"files_with_matches\"|\"count\"}]}. One search: Grep.",
+    `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:[\"path:40-90\"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
+    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}]}; it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
+    `- A \"Full output saved: <path>\" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
+    "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project.",
+  ].join("\n");
 }
 
 /** Spill footer hint naming the host's own ranged-read tool. */
 export function spillInspectHint(env: NodeJS.ProcessEnv = process.env): string {
-  return isClaudeCodeHost(env)
-    ? "inspect with Read(offset, limit) or batch_search"
-    : "inspect with read_file(StartLine, EndLine) or batch_search";
+  return `inspect with ${resolveHostTerms(env).rangedRead} or batch_search`;
 }

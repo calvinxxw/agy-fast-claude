@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-04
+
+### Fixed
+
+- **Routing under Claude Code with context-mode**: the MCP server now sends `instructions` (kept in the system prompt even while the tools are deferred): the split with context-mode, each tool's minimal call shape, and the cwd rule. The one-line SessionStart routing hint is gone, so there is one source.
+- **Host wording from one source** (`HostTerms` in `src/utils/claude-host.ts`): tool descriptions, runtime tips, fallback advice and budget notes are built per host, replacing the regex rewrite of descriptions that left Antigravity advice (`read_file`, `run_command`, 8.8 KB, 46 KB/call) in runtime strings.
+- **`batch_search` query without `type`**: treated as `regex`, the way Grep reads its pattern, instead of failing with `Unsupported query type: undefined`; the schema no longer requires `type`.
+- **`apply_edits` entry shape**: every error of an entry is reported together (a cwd error no longer hides a shape error); the Edit shape `{file_path, old_string, new_string, replace_all}` is accepted as one hunk; unknown fields are named with the expected shape.
+
 ### Added
 
 - **Standalone Claude Code plugin in `claude-plugin/`** (`.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/agy-fast/SKILL.md`, `dist/`), a root `.claude-plugin/marketplace.json`, and `scripts/build-claude.mjs`. The Antigravity plugin, installer and settings are unchanged.

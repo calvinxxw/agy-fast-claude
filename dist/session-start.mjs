@@ -69,6 +69,36 @@ function applyClaudeCodeEnvDefaults(env = process.env, argv = process.argv) {
   if (!env.AGY_FAST_AUTO_UPDATE?.trim()) env.AGY_FAST_AUTO_UPDATE = "off";
   return true;
 }
+function resolveHostTerms(env = process.env, argv = process.argv) {
+  const inlineMaxBytes = resolveInlineMaxBytes(env, argv);
+  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
+  if (isClaudeCodeHost(env, argv)) {
+    const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+    return {
+      claudeCode: true,
+      inlineMaxBytes,
+      capLabel,
+      rangedRead: "Read(offset, limit)",
+      shell: "Bash",
+      cwdNote: "cwd defaults to the project root; set it for paths outside",
+      bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+      sliceTruncationTip: `
+[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+    };
+  }
+  return {
+    claudeCode: false,
+    inlineMaxBytes,
+    capLabel,
+    rangedRead: "read_file(StartLine, EndLine)",
+    shell: "run_command",
+    cwdNote: "Absolute cwd if no roots/list (Desktop 2.0 Hub)",
+    bulkReadAdvice: "For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check).",
+    sliceTruncationTip: `
+[tip: MCP responses are hard-capped <=${capLabel} inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]`
+  };
+}
+var HOST_TERMS = resolveHostTerms();
 
 // src/utils/output-filter.ts
 var DEFAULT_INLINE_MAX_BYTES = resolveInlineMaxBytes(process.env);
@@ -2151,7 +2181,6 @@ function spawnBackgroundUpdateCheck(pluginDir, env = process.env) {
 // src/session-start.ts
 var MAX_STDIN_BYTES = 256 * 1024;
 var MAX_SNAPSHOT_BYTES = 1500;
-var CLAUDE_CODE_ROUTING_HINT = "agy-fast (mcp__plugin_agy-fast_fast__*): apply_edits for >=2 hunks/files or edit+verify; batch_search for >=2 searches in one turn; quick_outline before reading unknown files >800 lines; run_checks for >=2 pass/fail commands (typecheck/lint/test). Single ops stay on Read/Edit/Grep/Bash. Results stay <=3.8KB so context-mode passes them through; a `Full output saved:` path is read with Read(offset, limit). Load the agy-fast skill for details.";
 async function readStdin(timeoutMs = 1500) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -2347,8 +2376,7 @@ ${suffix}` : truncateWithByteNotice(combined, MAX_SNAPSHOT_BYTES);
         `${JSON.stringify({
           hookSpecificOutput: {
             hookEventName: "SessionStart",
-            additionalContext: `${messageText}
-${CLAUDE_CODE_ROUTING_HINT}`
+            additionalContext: messageText
           }
         })}
 `
@@ -2371,6 +2399,3 @@ ${CLAUDE_CODE_ROUTING_HINT}`
   }
 }
 void main();
-export {
-  CLAUDE_CODE_ROUTING_HINT
-};

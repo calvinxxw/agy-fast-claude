@@ -4,8 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpStdioServer, type McpToolDefinition } from "./protocol/mcp.js";
 import { MCP_CALL_BUDGET_SEC } from "./utils/exec-utils.js";
-import { adaptToolDescriptionForClaude, isClaudeCodeHost } from "./utils/claude-host.js";
-import { DEFAULT_INLINE_MAX_BYTES } from "./utils/output-filter.js";
+import {
+  claudeCodeServerInstructions,
+  resolveHostTerms,
+  type HostTerms,
+} from "./utils/claude-host.js";
 import {
   readSavedEditsFormatSync,
   resolveHostCompat,
@@ -27,7 +30,7 @@ import {
   isFullAbsolutePath,
 } from "./utils/session-workspace.js";
 
-const SERVER_VERSION = "0.3.7";
+const SERVER_VERSION = "0.3.8";
 const DEFAULT_PLUGIN_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -498,6 +501,7 @@ function inferCwdFromExplicitAbsoluteTargets(
 
 function buildApplyEditsToolDefinition(
   compat: ResolvedHostCompat,
+  terms: HostTerms,
 ): McpToolDefinition {
   const preferStringEdits = compat.editsFormat === "string";
   const editsSchema = preferStringEdits
@@ -535,7 +539,7 @@ function buildApplyEditsToolDefinition(
         },
       };
 
-  const baseDesc = `Atomic multi-file edits. One edits entry per file; copy exact current target text. Omit line bounds for a unique target; 1-based bounds. bestEffort writes valid files per file. dryRun validates only. verify cmd in cwd after writes (60s/4000 chars, ${MCP_CALL_BUDGET_SEC}s max). diff shows +-2 lines. 8800B UTF-8 max. Absolute cwd if no roots/list (Desktop 2.0 Hub).`;
+  const baseDesc = `Atomic multi-file edits. One edits entry per file; copy exact current target text. Omit line bounds for a unique target; 1-based bounds. bestEffort writes valid files per file. dryRun validates only. verify cmd in cwd after writes (60s/4000 chars, ${MCP_CALL_BUDGET_SEC}s max). diff shows +-2 lines. ${terms.inlineMaxBytes}B UTF-8 max. ${terms.cwdNote}.`;
 
   return {
     name: "apply_edits",
@@ -583,16 +587,9 @@ export function createAgyFastServer(
     options.schemaCompat ??
     parseSchemaCompatMode(env.AGY_FAST_SCHEMA_COMPAT) ??
     "standard";
-  const claudeHost = isClaudeCodeHost(env);
-  const adaptForHost = (def: McpToolDefinition): McpToolDefinition =>
-    claudeHost && typeof def.description === "string"
-      ? {
-          ...def,
-          description: adaptToolDescriptionForClaude(def.description, DEFAULT_INLINE_MAX_BYTES),
-        }
-      : def;
-  const applySchemaCompat = (rawDef: McpToolDefinition): McpToolDefinition => {
-    const def = adaptForHost(rawDef);
+  // Descriptions, routing instructions and tool output all name this host's own tools.
+  const terms = resolveHostTerms(env);
+  const applySchemaCompat = (def: McpToolDefinition): McpToolDefinition => {
     return schemaCompat === "minimal"
       ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) }
       : def;
@@ -697,6 +694,7 @@ export function createAgyFastServer(
   const server = new McpStdioServer({
     name: "agy-fast",
     version: SERVER_VERSION,
+    instructions: terms.claudeCode ? claudeCodeServerInstructions(terms) : undefined,
     onInitialize: ({ clientInfo }) => {
       hostCompat = resolveHostCompat({
         clientInfo,
@@ -734,7 +732,7 @@ export function createAgyFastServer(
     applySchemaCompat({
       name: "batch_search",
       description:
-        "Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git. Absolute cwd if no roots/list (Desktop 2.0 Hub). path rel/abs file/dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (8800B UTF-8 max); glob sortBy=path (mtime newest).",
+        `Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git; type default regex (as Grep). ${terms.cwdNote}. path rel/abs file/dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (${terms.inlineMaxBytes}B UTF-8 max); glob sortBy=path (mtime newest).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -764,7 +762,7 @@ export function createAgyFastServer(
                 contextLines: { type: "integer", minimum: 0, maximum: 10 },
                 maxResults: { type: "integer", minimum: 1, maximum: 200 },
               },
-              required: ["type", "pattern"],
+              required: ["pattern"],
             },
           },
           maxChars: { type: "integer", minimum: 500, maximum: 8800 },
@@ -782,7 +780,7 @@ export function createAgyFastServer(
 
   if (shouldRegister("apply_edits")) {
     server.registerTool(
-    () => applySchemaCompat(buildApplyEditsToolDefinition(hostCompat)),
+    () => applySchemaCompat(buildApplyEditsToolDefinition(hostCompat, terms)),
     async (args) => {
       const resolved = resolveToolArgs<ApplyEditsInput>("apply_edits", args);
       if (!resolved.ok) return { text: resolved.error, isError: true };
@@ -796,7 +794,7 @@ export function createAgyFastServer(
     applySchemaCompat({
       name: "read_slices",
       description:
-        "Batch outlines (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) + tiny <=120-line slices. For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check). Absolute cwd if no roots/list (Desktop 2.0 Hub). slices: 1-based inclusive [start,end]; lineRanges: 'path:start-end,s2-e2'. maxChars default 8500; 8800 UTF-8 bytes total.",
+        `Batch outlines (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) + tiny <=120-line slices. ${terms.bulkReadAdvice} ${terms.cwdNote}. slices: 1-based inclusive [start,end]; lineRanges: 'path:start-end,s2-e2'. maxChars default 8500; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -849,7 +847,7 @@ export function createAgyFastServer(
     applySchemaCompat({
       name: "quick_outline",
       description:
-        "Fast symbol/section line-range outlines for large files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) before parallel ranged read_file(StartLine, EndLine). Flat paths-only schema. Absolute cwd if no roots/list (Desktop 2.0 Hub). maxChars default 8500; 8800 UTF-8 bytes total.",
+        `Fast symbol/section line-range outlines for large files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) before parallel ranged ${terms.rangedRead}. Flat paths-only schema. ${terms.cwdNote}. maxChars default 8500; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -878,7 +876,7 @@ export function createAgyFastServer(
     applySchemaCompat({
       name: "run_checks",
       description:
-        `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer run_command). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (agy drops results at 180s; commands that cannot start are marked not run). Absolute cwd if no roots/list (Desktop 2.0 Hub); command.cwd overrides; name is label. maxChars default 8000; 8800 UTF-8 bytes total.`,
+        `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer ${terms.shell}). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (${terms.claudeCode ? "" : "agy drops results at 180s; "}commands that cannot start are marked not run). ${terms.cwdNote}; command.cwd overrides; name is label. maxChars default 8000; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
       inputSchema: {
         type: "object",
         properties: {

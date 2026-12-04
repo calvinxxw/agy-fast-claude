@@ -43,16 +43,8 @@ interface SessionStartPayload {
 const MAX_STDIN_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_BYTES = 1500;
 
-/**
- * Claude Code has no always-on plugin rules file, so the one-line routing summary rides on
- * SessionStart. The full playbook (incl. context-mode coexistence) is the `agy-fast` skill.
- */
-export const CLAUDE_CODE_ROUTING_HINT =
-  "agy-fast (mcp__plugin_agy-fast_fast__*): apply_edits for >=2 hunks/files or edit+verify; " +
-  "batch_search for >=2 searches in one turn; quick_outline before reading unknown files >800 lines; " +
-  "run_checks for >=2 pass/fail commands (typecheck/lint/test). Single ops stay on Read/Edit/Grep/Bash. " +
-  "Results stay <=3.8KB so context-mode passes them through; a `Full output saved:` path is read with Read(offset, limit). " +
-  "Load the agy-fast skill for details.";
+// Routing guidance is not repeated here: under Claude Code it lives in the MCP server's
+// `instructions` (see claudeCodeServerInstructions), the one channel Claude Code always shows.
 
 async function readStdin(timeoutMs = 1500): Promise<string> {
   return new Promise<string>((resolve) => {
@@ -298,8 +290,7 @@ async function main(): Promise<void> {
         `${JSON.stringify({
           hookSpecificOutput: {
             hookEventName: "SessionStart",
-            additionalContext: `${messageText}
-${CLAUDE_CODE_ROUTING_HINT}`,
+            additionalContext: messageText,
           },
         })}
 `,

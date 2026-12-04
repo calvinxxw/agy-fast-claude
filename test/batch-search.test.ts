@@ -14,6 +14,23 @@ import { globToRegExp, resolvePath, walkFiles } from "../src/utils/fs-utils.js";
 describe("batch_search", () => {
   let tmpDir: string;
 
+  it("treats a query without type as a regex, as Grep does", async () => {
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-search-notype-"));
+    try {
+      await fs.writeFile(path.join(cwd, "a.ts"), "alpha\nbeta\n");
+      const { text, isError } = await runBatchSearch({
+        cwd,
+        queries: [{ pattern: "alp.a|bet[a]" } as never],
+      });
+      assert.equal(isError, false, text);
+      assert.match(text, /\[regex\]/);
+      assert.match(text, /1: alpha/);
+      assert.match(text, /2: beta/);
+    } finally {
+      await fs.rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   for (const forceNodeFallback of [false, true]) {
     it(`supports file-only output, line counts and language filtering (forceNodeFallback=${forceNodeFallback})`, async () => {
       const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-search-modes-"));

@@ -3512,3 +3512,55 @@ describe("apply_edits", () => {
     );
   });
 });
+
+describe("apply_edits: entry shape errors are never masked", () => {
+  let tmpDir: string;
+  let outsideDir: string;
+
+  before(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-shape-"));
+    outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-outside-"));
+  });
+
+  after(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(outsideDir, { recursive: true, force: true });
+  });
+
+  it("accepts the built-in Edit shape {path, old_string, new_string, replace_all} as one hunk", async () => {
+    const file = path.join(tmpDir, "edit-shape.ts");
+    await fs.writeFile(file, "const a = 1;\nconst b = 1;\n", "utf8");
+    const res = await runApplyEdits({
+      cwd: tmpDir,
+      edits: [
+        { path: "edit-shape.ts", old_string: "= 1;", new_string: "= 2;", replace_all: true } as unknown as FileEdit,
+      ],
+    });
+    assert.equal(res.isError, false, res.text);
+    assert.equal(await fs.readFile(file, "utf8"), "const a = 2;\nconst b = 2;\n");
+  });
+
+  it("names unknown entry fields and shows the hunks shape", async () => {
+    await fs.writeFile(path.join(tmpDir, "unknown.ts"), "x\n", "utf8");
+    const res = await runApplyEdits({
+      cwd: tmpDir,
+      edits: [{ path: "unknown.ts", old: "x", new: "y" } as unknown as FileEdit],
+    });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /unknown field\(s\) 'old', 'new'/);
+    assert.match(res.text, /hunks:\[\{target, replacement\}\]/);
+  });
+
+  it("reports the shape error together with the outside-cwd error in one pass", async () => {
+    const outsideFile = path.join(outsideDir, "lib.rs");
+    await fs.writeFile(outsideFile, "fn a() {}\n", "utf8");
+    const res = await runApplyEdits({
+      cwd: tmpDir,
+      edits: [{ path: outsideFile, old: "a", new: "b" } as unknown as FileEdit],
+    });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /refusing to write outside workspace cwd/);
+    assert.match(res.text, /unknown field\(s\) 'old', 'new'/);
+    assert.equal(await fs.readFile(outsideFile, "utf8"), "fn a() {}\n");
+  });
+});

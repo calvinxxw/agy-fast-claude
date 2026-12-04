@@ -156,7 +156,8 @@ describe("session-start hook", () => {
       // Claude Code injects its own gitStatus; the snapshot keeps only layout/manifests.
       assert.doesNotMatch(ctx, /Git: branch/);
       assert.match(ctx, /dirty\.ts|package\.json/);
-      assert.match(ctx, /mcp__plugin_agy-fast_fast__/);
+      // Routing lives in the MCP server instructions, not in a second copy here.
+      assert.doesNotMatch(ctx, /mcp__plugin_agy-fast_fast__|apply_edits/);
       assert.doesNotMatch(ctx, /\[agy-fast compat\]/);
       // Updater stays off under Claude Code: no update state is written to the cache dir.
       const cacheEntries = await fs.readdir(cacheDir);

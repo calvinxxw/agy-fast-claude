@@ -59,22 +59,49 @@ function applyClaudeCodeEnvDefaults(env = process.env, argv = process.argv) {
   if (!env.AGY_FAST_AUTO_UPDATE?.trim()) env.AGY_FAST_AUTO_UPDATE = "off";
   return true;
 }
-var DESCRIPTION_REWRITES = [
-  [/ ?Absolute cwd if no roots\/list \(Desktop 2\.0 Hub\)\./g, " cwd defaults to the project root."],
-  [/ ?Absolute cwd if no roots\/list \(Desktop 2\.0 Hub\);/g, " cwd defaults to the project root;"],
-  [/parallel ranged read_file\(StartLine, EndLine\)/g, "parallel Read(offset, limit)"],
-  [/parallel read_file\(StartLine, EndLine\) if available \(agy: 46KB\/call, no remote check\)/g, "parallel Read(offset, limit)"],
-  [/read_file\(StartLine, EndLine\)/g, "Read(offset, limit)"],
-  [/prefer run_command/g, "prefer Bash"],
-  [/ \(agy drops results at 180s; commands that cannot start are marked not run\)/g, " (commands that cannot start are marked not run)"]
-];
-function adaptToolDescriptionForClaude(description, inlineMaxBytes) {
-  let out = description;
-  for (const [re, replacement] of DESCRIPTION_REWRITES) out = out.replace(re, replacement);
-  return out.replace(/8800B UTF-8 max/g, `${inlineMaxBytes}B UTF-8 max`).replace(/8800 UTF-8 bytes total/g, `${inlineMaxBytes} UTF-8 bytes total`).replace(/\(8800B UTF-8 max\)/g, `(${inlineMaxBytes}B UTF-8 max)`);
+function resolveHostTerms(env = process.env, argv = process.argv) {
+  const inlineMaxBytes = resolveInlineMaxBytes(env, argv);
+  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
+  if (isClaudeCodeHost(env, argv)) {
+    const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+    return {
+      claudeCode: true,
+      inlineMaxBytes,
+      capLabel,
+      rangedRead: "Read(offset, limit)",
+      shell: "Bash",
+      cwdNote: "cwd defaults to the project root; set it for paths outside",
+      bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+      sliceTruncationTip: `
+[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+    };
+  }
+  return {
+    claudeCode: false,
+    inlineMaxBytes,
+    capLabel,
+    rangedRead: "read_file(StartLine, EndLine)",
+    shell: "run_command",
+    cwdNote: "Absolute cwd if no roots/list (Desktop 2.0 Hub)",
+    bulkReadAdvice: "For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check).",
+    sliceTruncationTip: `
+[tip: MCP responses are hard-capped <=${capLabel} inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]`
+  };
+}
+var HOST_TERMS = resolveHostTerms();
+function claudeCodeServerInstructions(terms) {
+  return [
+    `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
+    '- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:"<cmd>"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.',
+    '- >=2 searches in one turn: batch_search {cwd?, queries:[{type:"text"|"regex"|"glob"|"fuzzy"|"git", pattern, path?, outputMode?:"files_with_matches"|"count"}]}. One search: Grep.',
+    `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:["path:40-90"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
+    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}]}; it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
+    `- A "Full output saved: <path>" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
+    "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project."
+  ].join("\n");
 }
 function spillInspectHint(env = process.env) {
-  return isClaudeCodeHost(env) ? "inspect with Read(offset, limit) or batch_search" : "inspect with read_file(StartLine, EndLine) or batch_search";
+  return `inspect with ${resolveHostTerms(env).rangedRead} or batch_search`;
 }
 
 // src/cli-runner.ts
@@ -4022,6 +4049,47 @@ function resolveHunkFieldWithAliases(rawHunk, canonicalKey, aliasKeys) {
   }
   return { ok: true, value: firstVal };
 }
+var EDIT_ENTRY_KEYS = /* @__PURE__ */ new Set(["path", "file_path", "hunks", "create", "overwrite"]);
+var ENTRY_HUNK_KEYS = /* @__PURE__ */ new Set([
+  "target",
+  "replacement",
+  "old_string",
+  "new_string",
+  "oldText",
+  "newText",
+  "startLine",
+  "endLine",
+  "replaceAll",
+  "replace_all"
+]);
+var EDIT_ENTRY_SHAPE_HINT = "use hunks:[{target, replacement}] (or old_string/new_string on the entry for one hunk)";
+function resolveEntryShape(rawEntry) {
+  const keys = Object.keys(rawEntry);
+  const shapeErrors = [];
+  const unknown = keys.filter((k) => !EDIT_ENTRY_KEYS.has(k) && !ENTRY_HUNK_KEYS.has(k));
+  if (unknown.length > 0) {
+    shapeErrors.push(
+      `unknown field(s) ${unknown.map((k) => `'${k}'`).join(", ")}; ${EDIT_ENTRY_SHAPE_HINT}`
+    );
+  }
+  const hunkKeys = keys.filter((k) => ENTRY_HUNK_KEYS.has(k));
+  if (hunkKeys.length === 0) return { shapeErrors };
+  if (rawEntry.hunks !== void 0 || rawEntry.create !== void 0) {
+    shapeErrors.push(
+      `field(s) ${hunkKeys.map((k) => `'${k}'`).join(", ")} belong inside hunks[] when 'hunks' or 'create' is given`
+    );
+    return { shapeErrors };
+  }
+  const entryHunk = {};
+  for (const k of hunkKeys) {
+    if (k === "replace_all") {
+      if (!hunkKeys.includes("replaceAll")) entryHunk.replaceAll = rawEntry[k];
+    } else {
+      entryHunk[k] = rawEntry[k];
+    }
+  }
+  return { shapeErrors, entryHunk };
+}
 function normalizeEditHunk(rawHunk) {
   const targetRes = resolveHunkFieldWithAliases(rawHunk, "target", [
     "oldText",
@@ -4490,7 +4558,8 @@ function packCompactDiffsWithinBudget(diffBlocks, maxBytes) {
   if (Buffer.byteLength(joined, "utf8") <= maxBytes) {
     return joined;
   }
-  const footer = "\n... [diff truncated to fit 8800B budget; line stats above remain complete]";
+  const footer = `
+... [diff truncated to fit ${HOST_TERMS.inlineMaxBytes}B budget; line stats above remain complete]`;
   const contentBudget = maxBytes - Buffer.byteLength(footer, "utf8");
   if (contentBudget < 80) return "";
   const kept = [];
@@ -4531,7 +4600,7 @@ function packCompactDiffsWithinBudget(diffBlocks, maxBytes) {
     }
   }
   if (kept.length === 0) {
-    return truncated ? "... [diff omitted to fit 8800B budget; line stats above remain complete]" : "";
+    return truncated ? `... [diff omitted to fit ${HOST_TERMS.inlineMaxBytes}B budget; line stats above remain complete]` : "";
   }
   return truncated ? `${kept.join("\n")}${footer}` : kept.join("\n");
 }
@@ -4586,6 +4655,15 @@ async function runApplyEdits(input) {
     }
     let normalizedHunks;
     const hunkAliasErrors = [];
+    const { shapeErrors, entryHunk } = resolveEntryShape(rawEntry);
+    if (entryHunk) {
+      const normRes = normalizeEditHunk(entryHunk);
+      if (normRes.ok) {
+        normalizedHunks = [normRes.hunk];
+      } else {
+        for (const message of normRes.errors) hunkAliasErrors.push({ hunkIndex: 0, message });
+      }
+    }
     if (rawEntry.hunks !== void 0) {
       const parsedHunks = parseMaybeJsonArray(rawEntry.hunks);
       if (!parsedHunks.ok) {
@@ -4622,11 +4700,12 @@ async function runApplyEdits(input) {
       normalizedHunks = resolvedHunks;
     }
     normalizedEdits.push({
-      path: rawEntry.path,
+      path: rawEntry.path ?? rawEntry.file_path,
       hunks: normalizedHunks,
       create: rawEntry.create,
       overwrite: rawEntry.overwrite,
-      ...hunkAliasErrors.length > 0 ? { hunkAliasErrors } : {}
+      ...hunkAliasErrors.length > 0 ? { hunkAliasErrors } : {},
+      ...shapeErrors.length > 0 ? { shapeErrors } : {}
     });
   }
   if (corruptedItems.length > 0) {
@@ -4721,6 +4800,9 @@ async function runApplyEdits(input) {
     const entry = normalizedEdits[i];
     if (typeof entry.path !== "string" || !entry.path.trim()) {
       errors.push(`edits[${i}]: 'path' must be a non-empty string`);
+      for (const message of entry.shapeErrors ?? []) {
+        errors.push(`edits[${i}]: ${message}`);
+      }
       if (entry.hunkAliasErrors) {
         for (const err of entry.hunkAliasErrors) {
           errors.push(`edits[${i}] hunk #${err.hunkIndex + 1}: ${err.message}`);
@@ -4731,30 +4813,32 @@ async function runApplyEdits(input) {
     const absPath = resolvePath(entry.path, baseCwd);
     const writeTargetPath = await canonicalizeTargetPath(absPath);
     const relPath = toPosixPath(path5.relative(baseCwd, absPath)) || path5.basename(absPath);
-    if (entry.hunkAliasErrors && entry.hunkAliasErrors.length > 0) {
-      for (const err of entry.hunkAliasErrors) {
-        errors.push(`${relPath} hunk #${err.hunkIndex + 1}: ${err.message}`);
-      }
-      continue;
+    const entryErrors = [];
+    for (const message of entry.shapeErrors ?? []) {
+      entryErrors.push(`${relPath}: ${message}`);
+    }
+    for (const err of entry.hunkAliasErrors ?? []) {
+      entryErrors.push(`${relPath} hunk #${err.hunkIndex + 1}: ${err.message}`);
     }
     if (!allowOutsideCwd && (!isPathWithinDir(absPath, baseCwd) || !isPathWithinDir(writeTargetPath, canonicalBaseCwd))) {
-      errors.push(
+      entryErrors.push(
         `${relPath}: refusing to write outside workspace cwd (${baseCwd}). Pass the target project's 'cwd' explicitly, or set AGY_FAST_ALLOW_OUTSIDE_CWD=1 if cross-workspace writes are intentional`
       );
-      continue;
     }
     if (isGitInternalPath(absPath) || isGitInternalPath(writeTargetPath)) {
-      errors.push(`${relPath}: refusing to modify Git internal metadata path (.git)`);
-      continue;
+      entryErrors.push(`${relPath}: refusing to modify Git internal metadata path (.git)`);
     }
     const hasCreate = typeof entry.create === "string";
     const hasHunks = Array.isArray(entry.hunks) && entry.hunks.length > 0;
-    if (!hasCreate && !hasHunks) {
-      errors.push(`${relPath}: must specify either non-empty 'hunks' or 'create'`);
-      continue;
+    if (!entry.shapeErrors && !entry.hunkAliasErrors) {
+      if (!hasCreate && !hasHunks) {
+        entryErrors.push(`${relPath}: must specify either non-empty 'hunks' or 'create'`);
+      } else if (hasCreate && hasHunks) {
+        entryErrors.push(`${relPath}: cannot specify both 'create' and 'hunks' on the same entry`);
+      }
     }
-    if (hasCreate && hasHunks) {
-      errors.push(`${relPath}: cannot specify both 'create' and 'hunks' on the same entry`);
+    if (entryErrors.length > 0) {
+      errors.push(...entryErrors);
       continue;
     }
     const existing = mergedByPath.get(writeTargetPath);
@@ -5295,6 +5379,7 @@ function rankFuzzyPaths(query, candidates, maxResults) {
 }
 
 // src/tools/batch-search.ts
+var SEARCH_FALLBACK_ADVICE = `split into smaller queries or use a single compound read-only ${HOST_TERMS.shell} command.`;
 var MAX_CONTEXT_LINES = 10;
 var DEFAULT_BATCH_SEARCH_CALL_TIMEOUT_MS = 6e4;
 var DEFAULT_WALK_TIMEOUT_MS = 12e3;
@@ -7209,7 +7294,7 @@ async function runBatchSearch(input, options = {}) {
               expected: "an array of query objects"
             }
           ],
-          fallbackAdvice: "split into smaller queries or use a single compound read-only run_command."
+          fallbackAdvice: SEARCH_FALLBACK_ADVICE
         }),
         isError: true
       };
@@ -7254,12 +7339,14 @@ async function runBatchSearch(input, options = {}) {
         header: "Validation failed",
         toolName: "batch_search",
         items: corruptedQueries,
-        fallbackAdvice: "split into smaller queries or use a single compound read-only run_command."
+        fallbackAdvice: SEARCH_FALLBACK_ADVICE
       }),
       isError: true
     };
   }
-  const queries = rawQueries;
+  const queries = rawQueries.map(
+    (q) => q.type === void 0 || q.type === "" ? { ...q, type: "regex" } : q
+  );
   const baseCwd = resolvePath(input.cwd || process.cwd());
   try {
     const st = await fs4.stat(baseCwd);
@@ -9889,8 +9976,10 @@ function extractSymbolsFromLines(filePath, lines) {
 }
 var MAX_OUTLINES = 40;
 var MAX_SLICE_FILES = 30;
-var SLICE_TRUNCATION_TIP = "\n[tip: MCP responses are hard-capped <=8.8KB inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]";
-var OUTLINE_BATCH_TIP = "\n[tip: outlining >20 files splits the 8.8KB cap thinly; batch 10-20 files per call for fuller outlines]";
+var SLICE_TRUNCATION_TIP = HOST_TERMS.sliceTruncationTip;
+var OUTLINE_BATCH_TIP = `
+[tip: outlining >20 files splits the ${HOST_TERMS.capLabel} cap thinly; batch 10-20 files per call for fuller outlines]`;
+var READ_FALLBACK_ADVICE = `immediately fall back to parallel built-in ${HOST_TERMS.rangedRead} calls.`;
 function formatSymbolLine(s) {
   const indent = "  ".repeat(s.depth);
   const span = s.endLine > s.startLine ? `L${s.startLine}-L${s.endLine}` : `L${s.startLine}`;
@@ -10262,7 +10351,7 @@ async function runReadSlices(input) {
         header: "Validation failed",
         toolName: "read_slices",
         items: corruptedItems,
-        fallbackAdvice: "immediately fall back to parallel built-in read_file(StartLine, EndLine) calls."
+        fallbackAdvice: READ_FALLBACK_ADVICE
       }),
       isError: true
     };
@@ -10507,7 +10596,7 @@ async function runQuickOutline(input) {
         header: "Validation failed",
         toolName: "quick_outline",
         items: corruptedItems,
-        fallbackAdvice: "immediately fall back to parallel built-in read_file(StartLine, EndLine) calls."
+        fallbackAdvice: READ_FALLBACK_ADVICE
       }),
       isError: true
     };
@@ -10541,6 +10630,7 @@ async function runQuickOutline(input) {
 // src/tools/run-checks.ts
 import { promises as fs5 } from "node:fs";
 import { performance } from "node:perf_hooks";
+var SHELL_FALLBACK_ADVICE = `immediately fall back to a single compound ${HOST_TERMS.shell} call.`;
 async function mapWithConcurrency(items, concurrency, worker) {
   const results = new Array(items.length);
   let nextIdx = 0;
@@ -10646,7 +10736,7 @@ async function runChecks(input, budgetMs = MCP_CALL_BUDGET_SEC * 1e3) {
               expected: "an array of command specs"
             }
           ],
-          fallbackAdvice: "immediately fall back to a single compound run_command call."
+          fallbackAdvice: SHELL_FALLBACK_ADVICE
         }),
         isError: true
       };
@@ -10692,7 +10782,7 @@ async function runChecks(input, budgetMs = MCP_CALL_BUDGET_SEC * 1e3) {
         header: "Validation failed",
         toolName: "run_checks",
         items: corruptedCommands,
-        fallbackAdvice: "immediately fall back to a single compound run_command call."
+        fallbackAdvice: SHELL_FALLBACK_ADVICE
       }),
       isError: true
     };
@@ -12056,6 +12146,7 @@ var McpStdioServer = class {
   tools = /* @__PURE__ */ new Map();
   serverName;
   serverVersion;
+  instructions;
   inFlight = 0;
   stdinEnded = false;
   onDrainExit;
@@ -12078,6 +12169,7 @@ var McpStdioServer = class {
   constructor(options) {
     this.serverName = options.name;
     this.serverVersion = options.version;
+    this.instructions = options.instructions?.trim() || void 0;
     this.onWorkspaceRoots = options.onWorkspaceRoots;
     this.shouldRequestRoots = options.shouldRequestRoots;
     this.onInitialize = options.onInitialize;
@@ -12279,7 +12371,8 @@ var McpStdioServer = class {
           serverInfo: {
             name: this.serverName,
             version: this.serverVersion
-          }
+          },
+          ...this.instructions ? { instructions: this.instructions } : {}
         }
       };
     }
@@ -13069,7 +13162,7 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = "0.3.7";
+var SERVER_VERSION = "0.3.8";
 var DEFAULT_PLUGIN_ROOT = path10.resolve(
   path10.dirname(fileURLToPath2(import.meta.url)),
   ".."
@@ -13416,7 +13509,7 @@ function inferCwdFromExplicitAbsoluteTargets(toolName, args) {
   }
   return null;
 }
-function buildApplyEditsToolDefinition(compat) {
+function buildApplyEditsToolDefinition(compat, terms) {
   const preferStringEdits = compat.editsFormat === "string";
   const editsSchema = preferStringEdits ? {
     type: "string",
@@ -13449,7 +13542,7 @@ function buildApplyEditsToolDefinition(compat) {
       required: ["path"]
     }
   };
-  const baseDesc = `Atomic multi-file edits. One edits entry per file; copy exact current target text. Omit line bounds for a unique target; 1-based bounds. bestEffort writes valid files per file. dryRun validates only. verify cmd in cwd after writes (60s/4000 chars, ${MCP_CALL_BUDGET_SEC}s max). diff shows +-2 lines. 8800B UTF-8 max. Absolute cwd if no roots/list (Desktop 2.0 Hub).`;
+  const baseDesc = `Atomic multi-file edits. One edits entry per file; copy exact current target text. Omit line bounds for a unique target; 1-based bounds. bestEffort writes valid files per file. dryRun validates only. verify cmd in cwd after writes (60s/4000 chars, ${MCP_CALL_BUDGET_SEC}s max). diff shows +-2 lines. ${terms.inlineMaxBytes}B UTF-8 max. ${terms.cwdNote}.`;
   return {
     name: "apply_edits",
     description: preferStringEdits ? baseDesc : `${baseDesc} Use create XOR hunks; overwrite replaces files; replaceAll covers scope.`,
@@ -13485,13 +13578,8 @@ function createAgyFastServer(options = {}) {
   const selectedTools = options.tools !== void 0 ? normalizeProvidedTools(options.tools) : void 0;
   const shouldRegister = (name) => !selectedTools || selectedTools.has(name);
   const schemaCompat = options.schemaCompat ?? parseSchemaCompatMode(env.AGY_FAST_SCHEMA_COMPAT) ?? "standard";
-  const claudeHost = isClaudeCodeHost(env);
-  const adaptForHost = (def) => claudeHost && typeof def.description === "string" ? {
-    ...def,
-    description: adaptToolDescriptionForClaude(def.description, DEFAULT_INLINE_MAX_BYTES)
-  } : def;
-  const applySchemaCompat = (rawDef) => {
-    const def = adaptForHost(rawDef);
+  const terms = resolveHostTerms(env);
+  const applySchemaCompat = (def) => {
     return schemaCompat === "minimal" ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) } : def;
   };
   let hostCompat = resolveHostCompat({
@@ -13583,6 +13671,7 @@ function createAgyFastServer(options = {}) {
   const server = new McpStdioServer({
     name: "agy-fast",
     version: SERVER_VERSION,
+    instructions: terms.claudeCode ? claudeCodeServerInstructions(terms) : void 0,
     onInitialize: ({ clientInfo }) => {
       hostCompat = resolveHostCompat({
         clientInfo,
@@ -13616,7 +13705,7 @@ function createAgyFastServer(options = {}) {
     server.registerTool(
       applySchemaCompat({
         name: "batch_search",
-        description: "Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git. Absolute cwd if no roots/list (Desktop 2.0 Hub). path rel/abs file/dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (8800B UTF-8 max); glob sortBy=path (mtime newest).",
+        description: `Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git; type default regex (as Grep). ${terms.cwdNote}. path rel/abs file/dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (${terms.inlineMaxBytes}B UTF-8 max); glob sortBy=path (mtime newest).`,
         inputSchema: {
           type: "object",
           properties: {
@@ -13646,7 +13735,7 @@ function createAgyFastServer(options = {}) {
                   contextLines: { type: "integer", minimum: 0, maximum: 10 },
                   maxResults: { type: "integer", minimum: 1, maximum: 200 }
                 },
-                required: ["type", "pattern"]
+                required: ["pattern"]
               }
             },
             maxChars: { type: "integer", minimum: 500, maximum: 8800 }
@@ -13663,7 +13752,7 @@ function createAgyFastServer(options = {}) {
   }
   if (shouldRegister("apply_edits")) {
     server.registerTool(
-      () => applySchemaCompat(buildApplyEditsToolDefinition(hostCompat)),
+      () => applySchemaCompat(buildApplyEditsToolDefinition(hostCompat, terms)),
       async (args) => {
         const resolved = resolveToolArgs("apply_edits", args);
         if (!resolved.ok) return { text: resolved.error, isError: true };
@@ -13675,7 +13764,7 @@ function createAgyFastServer(options = {}) {
     server.registerTool(
       applySchemaCompat({
         name: "read_slices",
-        description: "Batch outlines (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) + tiny <=120-line slices. For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check). Absolute cwd if no roots/list (Desktop 2.0 Hub). slices: 1-based inclusive [start,end]; lineRanges: 'path:start-end,s2-e2'. maxChars default 8500; 8800 UTF-8 bytes total.",
+        description: `Batch outlines (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) + tiny <=120-line slices. ${terms.bulkReadAdvice} ${terms.cwdNote}. slices: 1-based inclusive [start,end]; lineRanges: 'path:start-end,s2-e2'. maxChars default 8500; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -13726,7 +13815,7 @@ function createAgyFastServer(options = {}) {
     server.registerTool(
       applySchemaCompat({
         name: "quick_outline",
-        description: "Fast symbol/section line-range outlines for large files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) before parallel ranged read_file(StartLine, EndLine). Flat paths-only schema. Absolute cwd if no roots/list (Desktop 2.0 Hub). maxChars default 8500; 8800 UTF-8 bytes total.",
+        description: `Fast symbol/section line-range outlines for large files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 10-20, max 40) before parallel ranged ${terms.rangedRead}. Flat paths-only schema. ${terms.cwdNote}. maxChars default 8500; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -13753,7 +13842,7 @@ function createAgyFastServer(options = {}) {
     server.registerTool(
       applySchemaCompat({
         name: "run_checks",
-        description: `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer run_command). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (agy drops results at 180s; commands that cannot start are marked not run). Absolute cwd if no roots/list (Desktop 2.0 Hub); command.cwd overrides; name is label. maxChars default 8000; 8800 UTF-8 bytes total.`,
+        description: `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer ${terms.shell}). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (${terms.claudeCode ? "" : "agy drops results at 180s; "}commands that cannot start are marked not run). ${terms.cwdNote}; command.cwd overrides; name is label. maxChars default 8000; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
         inputSchema: {
           type: "object",
           properties: {

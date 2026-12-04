@@ -15,6 +15,7 @@ import {
   fitSectionsToByteBudget,
   sliceSafeChars,
 } from "../utils/output-filter.js";
+import { HOST_TERMS } from "../utils/claude-host.js";
 
 export interface SliceRequest {
   path: string;
@@ -3062,10 +3063,9 @@ export function extractSymbols(filePath: string, content: string): SymbolEntry[]
 
 const MAX_OUTLINES = 40;
 const MAX_SLICE_FILES = 30;
-const SLICE_TRUNCATION_TIP =
-  "\n[tip: MCP responses are hard-capped <=8.8KB inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]";
-const OUTLINE_BATCH_TIP =
-  "\n[tip: outlining >20 files splits the 8.8KB cap thinly; batch 10-20 files per call for fuller outlines]";
+const SLICE_TRUNCATION_TIP = HOST_TERMS.sliceTruncationTip;
+const OUTLINE_BATCH_TIP = `\n[tip: outlining >20 files splits the ${HOST_TERMS.capLabel} cap thinly; batch 10-20 files per call for fuller outlines]`;
+const READ_FALLBACK_ADVICE = `immediately fall back to parallel built-in ${HOST_TERMS.rangedRead} calls.`;
 
 function formatSymbolLine(s: SymbolEntry): string {
   const indent = "  ".repeat(s.depth);
@@ -3521,8 +3521,7 @@ export async function runReadSlices(
         header: "Validation failed",
         toolName: "read_slices",
         items: corruptedItems,
-        fallbackAdvice:
-          "immediately fall back to parallel built-in read_file(StartLine, EndLine) calls.",
+        fallbackAdvice: READ_FALLBACK_ADVICE,
       }),
       isError: true,
     };
@@ -3814,8 +3813,7 @@ export async function runQuickOutline(
         header: "Validation failed",
         toolName: "quick_outline",
         items: corruptedItems,
-        fallbackAdvice:
-          "immediately fall back to parallel built-in read_file(StartLine, EndLine) calls.",
+        fallbackAdvice: READ_FALLBACK_ADVICE,
       }),
       isError: true,
     };

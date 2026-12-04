@@ -66,6 +66,7 @@ export class McpStdioServer {
   private readonly tools = new Map<string, RegisteredTool>();
   private readonly serverName: string;
   private readonly serverVersion: string;
+  private readonly instructions?: string;
   private inFlight = 0;
   private stdinEnded = false;
   private onDrainExit?: () => void;
@@ -109,9 +110,12 @@ export class McpStdioServer {
     }) => void;
     rootsTimeoutMs?: number;
     maxFrameBytes?: number;
+    // MCP `instructions` returned from initialize (omitted when empty).
+    instructions?: string;
   }) {
     this.serverName = options.name;
     this.serverVersion = options.version;
+    this.instructions = options.instructions?.trim() || undefined;
     this.onWorkspaceRoots = options.onWorkspaceRoots;
     this.shouldRequestRoots = options.shouldRequestRoots;
     this.onInitialize = options.onInitialize;
@@ -374,6 +378,7 @@ export class McpStdioServer {
             name: this.serverName,
             version: this.serverVersion,
           },
+          ...(this.instructions ? { instructions: this.instructions } : {}),
         },
       };
     }

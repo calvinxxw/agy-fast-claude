@@ -5,10 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
-  adaptToolDescriptionForClaude,
   applyClaudeCodeEnvDefaults,
   CLAUDE_CODE_INLINE_MAX_BYTES,
+  claudeCodeServerInstructions,
   isClaudeCodeHost,
+  resolveHostTerms,
   resolveInlineMaxBytes,
   resolveSnapshotIncludesGit,
   spillInspectHint,
@@ -113,16 +114,43 @@ describe("claude-host: snapshot git section", () => {
   });
 });
 
-describe("claude-host: tool descriptions", () => {
-  it("rewrites Antigravity-only wording and the byte ceiling", () => {
-    const out = adaptToolDescriptionForClaude(
-      "Batch >=2 commands (for 1 lightweight command, prefer run_command). Absolute cwd if no roots/list (Desktop 2.0 Hub). Then parallel ranged read_file(StartLine, EndLine). maxChars default 8500; 8800 UTF-8 bytes total. 8800B UTF-8 max.",
-      3800,
+// Wording that only makes sense inside Antigravity; it must never reach a Claude Code model.
+const ANTIGRAVITY_ONLY = /read_file|run_command|call_mcp_tool|Desktop 2\.0|8800|8\.8KB|46KB/;
+
+describe("claude-host: host terms", () => {
+  it("names each host's own tools and inline ceiling", () => {
+    const claude = resolveHostTerms({ AGY_FAST_HOST_AGENT: "claude-code" }, NO_ARGV);
+    assert.equal(claude.claudeCode, true);
+    assert.equal(claude.rangedRead, "Read(offset, limit)");
+    assert.equal(claude.shell, "Bash");
+    assert.equal(claude.inlineMaxBytes, CLAUDE_CODE_INLINE_MAX_BYTES);
+    for (const text of Object.values(claude)) {
+      if (typeof text === "string") assert.doesNotMatch(text, ANTIGRAVITY_ONLY);
+    }
+
+    const agy = resolveHostTerms({}, NO_ARGV);
+    assert.equal(agy.claudeCode, false);
+    assert.equal(agy.rangedRead, "read_file(StartLine, EndLine)");
+    assert.equal(agy.shell, "run_command");
+    assert.equal(agy.inlineMaxBytes, 8800);
+  });
+});
+
+describe("claude-host: server instructions", () => {
+  it("split the work with context-mode and give every call shape", () => {
+    const text = claudeCodeServerInstructions(
+      resolveHostTerms({ AGY_FAST_HOST_AGENT: "claude-code" }, NO_ARGV),
     );
-    assert.doesNotMatch(out, /run_command|read_file|Desktop 2\.0|8800/);
-    assert.match(out, /prefer Bash/);
-    assert.match(out, /Read\(offset, limit\)/);
-    assert.match(out, /3800 UTF-8 bytes total/);
+    assert.match(text, /context-mode/);
+    assert.match(text, /ctx_execute/);
+    assert.match(text, /ctx_batch/);
+    assert.match(text, /hunks:\[\{target, replacement\}\]/);
+    for (const tool of ["apply_edits", "batch_search", "quick_outline", "read_slices", "run_checks"]) {
+      assert.match(text, new RegExp(tool));
+    }
+    assert.doesNotMatch(text, ANTIGRAVITY_ONLY);
+    // Claude Code keeps MCP server instructions in the system prompt; stay compact.
+    assert.ok(text.length <= 2048, `instructions are ${text.length} chars`);
   });
 });
 
@@ -191,13 +219,28 @@ describe("claude-host: MCP server under Claude Code", () => {
               },
             },
           },
+          {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: {
+              name: "read_slices",
+              arguments: { cwd: dir, lineRanges: ["big.ts:1-120"] },
+            },
+          },
         ],
         env,
       );
+      const init = replies.find((r) => r.id === 1)?.result;
+      assert.ok(init, "initialize reply");
+      assert.equal(typeof init.instructions, "string");
+      assert.match(init.instructions, /context-mode/);
+
       const list = replies.find((r) => r.id === 2)?.result;
       assert.ok(list, "tools/list reply");
       const descriptions = (list.tools as Array<{ description: string }>).map((t) => t.description).join("\n");
-      assert.doesNotMatch(descriptions, /Desktop 2\.0 Hub|run_command/);
+      assert.doesNotMatch(descriptions, ANTIGRAVITY_ONLY);
+      assert.match(descriptions, /3800/);
 
       const call = replies.find((r) => r.id === 3)?.result;
       assert.ok(call, "tools/call reply");
@@ -210,6 +253,18 @@ describe("claude-host: MCP server under Claude Code", () => {
         `result is ${Buffer.byteLength(text, "utf8")} bytes`,
       );
       assert.ok(Buffer.byteLength(text, "utf8") < CONTEXT_MODE_PASSTHROUGH_BYTES);
+
+      // Runtime tips (not only descriptions) must speak Claude Code's tools.
+      const slices = replies.find((r) => r.id === 4)?.result;
+      assert.ok(slices, "read_slices reply");
+      const slicesText = (slices.content as Array<{ type: string; text: string }>)
+        .filter((c) => c.type === "text")
+        .map((c) => c.text)
+        .join("\n");
+      assert.match(slicesText, /\[tip: /);
+      assert.match(slicesText, /Read\(offset, limit\)/);
+      assert.doesNotMatch(slicesText, ANTIGRAVITY_ONLY);
+      assert.ok(Buffer.byteLength(slicesText, "utf8") < CONTEXT_MODE_PASSTHROUGH_BYTES);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
