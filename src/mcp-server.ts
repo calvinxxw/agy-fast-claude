@@ -1,3 +1,4 @@
+import { applyClaudeCodeEnvDefaults } from "./utils/claude-host.js";
 import { runAgyFastCli } from "./cli-runner.js";
 import {
   createAgyFastServer,
@@ -20,6 +21,8 @@ export {
 } from "./mcp-server-core.js";
 
 function main(): void {
+  // Claude Code plugin: point cache/spills at CLAUDE_PLUGIN_DATA and keep the self-updater off.
+  applyClaudeCodeEnvDefaults(process.env);
   if (process.argv[2] === "--cli") {
     void runAgyFastCli(process.argv.slice(3))
       .then((code) => {

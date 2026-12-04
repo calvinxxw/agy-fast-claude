@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Standalone Claude Code plugin in `claude-plugin/`** (`.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/agy-fast/SKILL.md`, `dist/`), a root `.claude-plugin/marketplace.json`, and `scripts/build-claude.mjs`. The Antigravity plugin, installer and settings are unchanged.
+- **`src/utils/claude-host.ts`**: Claude Code host detection (`AGY_FAST_HOST_AGENT=claude-code`, `--host claude-code`, `CLAUDE_PLUGIN_ROOT`), env defaults (cache in `CLAUDE_PLUGIN_DATA`, updater off), tool-description rewrites, host-aware spill hints.
+- **`AGY_FAST_INLINE_MAX_BYTES`**: configurable inline ceiling; defaults to 3,800 B under Claude Code.
+
+### Fixed
+
+- **context-mode double truncation**: agy-fast results of 4–8.8 KB were re-chunked by context-mode's `mcp__*` PostToolUse hook; they now stay under its 4,096 B passthrough threshold.
+- **SessionStart under Claude Code** returns `hookSpecificOutput.additionalContext` instead of Antigravity's `injectSteps`, and skips the Antigravity-only rule-size and edits-format notices.
+- **Plugin-dir detection** recognises `~/.claude/plugins/...` and `CLAUDE_PLUGIN_ROOT` (under Claude Code only).
+
 ## [0.3.4] - 2026-12-01
 
 ### Security & Reliability

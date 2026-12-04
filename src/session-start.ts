@@ -22,6 +22,7 @@ import {
   spawnBackgroundUpdateCheck,
   writeUpdateState,
 } from "./utils/updater-core.js";
+import { applyClaudeCodeEnvDefaults } from "./utils/claude-host.js";
 
 interface SessionStartPayload {
   cwd?: string;
@@ -41,6 +42,17 @@ interface SessionStartPayload {
 
 const MAX_STDIN_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_BYTES = 1500;
+
+/**
+ * Claude Code has no always-on plugin rules file, so the one-line routing summary rides on
+ * SessionStart. The full playbook (incl. context-mode coexistence) is the `agy-fast` skill.
+ */
+export const CLAUDE_CODE_ROUTING_HINT =
+  "agy-fast (mcp__plugin_agy-fast_fast__*): apply_edits for >=2 hunks/files or edit+verify; " +
+  "batch_search for >=2 searches in one turn; quick_outline before reading unknown files >800 lines; " +
+  "run_checks for >=2 pass/fail commands (typecheck/lint/test). Single ops stay on Read/Edit/Grep/Bash. " +
+  "Results stay <=3.8KB so context-mode passes them through; a `Full output saved:` path is read with Read(offset, limit). " +
+  "Load the agy-fast skill for details.";
 
 async function readStdin(timeoutMs = 1500): Promise<string> {
   return new Promise<string>((resolve) => {
@@ -143,6 +155,8 @@ function writeAndExit(payload: string): void {
 }
 
 async function main(): Promise<void> {
+  // Claude Code plugin: CLAUDE_PLUGIN_ROOT/DATA instead of PLUGIN_ROOT/GEMINI_HOME, updater off.
+  const claudeHost = applyClaudeCodeEnvDefaults(process.env);
   try {
     const raw = (await readStdin()).trim();
     if (!raw) {
@@ -179,7 +193,10 @@ async function main(): Promise<void> {
         maxBytes: MAX_SNAPSHOT_BYTES,
         gitTimeoutMs: 800,
       }),
-      detectOversizedWorkspaceRuleFiles(workspaceDir).catch(() => []),
+      // GEMINI.md/AGENTS.md 24 KB limit is an Antigravity rule-loader constraint only.
+      claudeHost
+        ? Promise.resolve([])
+        : detectOversizedWorkspaceRuleFiles(workspaceDir).catch(() => []),
     ]);
 
     if (!snapshot) {
@@ -225,7 +242,9 @@ async function main(): Promise<void> {
     }
 
     let compatNotice: string | null = null;
-    try {
+    // apply_edits string/array compat targets Antigravity model/host quirks; Claude Code
+    // sends structured arguments, so the notice would only add noise there.
+    if (!claudeHost) try {
       const configEditsFormat = await readSavedEditsFormat(process.env);
       const hostCompat = resolveHostCompat({
         transcriptPath:
@@ -271,6 +290,20 @@ async function main(): Promise<void> {
             ? `${truncateWithByteNotice(snapshot, snapshotBudget)}\n${suffix}`
             : truncateWithByteNotice(combined, MAX_SNAPSHOT_BYTES);
       }
+    }
+
+    if (claudeHost) {
+      writeAndExit(
+        `${JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: `${messageText}
+${CLAUDE_CODE_ROUTING_HINT}`,
+          },
+        })}
+`,
+      );
+      return;
     }
 
     const response = {

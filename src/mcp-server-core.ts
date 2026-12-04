@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpStdioServer, type McpToolDefinition } from "./protocol/mcp.js";
 import { MCP_CALL_BUDGET_SEC } from "./utils/exec-utils.js";
+import { adaptToolDescriptionForClaude, isClaudeCodeHost } from "./utils/claude-host.js";
+import { DEFAULT_INLINE_MAX_BYTES } from "./utils/output-filter.js";
 import {
   readSavedEditsFormatSync,
   resolveHostCompat,
@@ -581,10 +583,20 @@ export function createAgyFastServer(
     options.schemaCompat ??
     parseSchemaCompatMode(env.AGY_FAST_SCHEMA_COMPAT) ??
     "standard";
-  const applySchemaCompat = (def: McpToolDefinition): McpToolDefinition =>
-    schemaCompat === "minimal"
+  const claudeHost = isClaudeCodeHost(env);
+  const adaptForHost = (def: McpToolDefinition): McpToolDefinition =>
+    claudeHost && typeof def.description === "string"
+      ? {
+          ...def,
+          description: adaptToolDescriptionForClaude(def.description, DEFAULT_INLINE_MAX_BYTES),
+        }
+      : def;
+  const applySchemaCompat = (rawDef: McpToolDefinition): McpToolDefinition => {
+    const def = adaptForHost(rawDef);
+    return schemaCompat === "minimal"
       ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) }
       : def;
+  };
   let hostCompat = resolveHostCompat({
     env,
     configEditsFormat: savedEditsFormat,

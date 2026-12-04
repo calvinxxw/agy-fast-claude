@@ -1,0 +1,21 @@
+{
+  "name": "agy-fast",
+  "version": "0.3.4",
+  "description": "Batched search, atomic multi-hunk edits, symbol-aware outlines/slices and concurrent checks over MCP, plus a fast SessionStart workspace snapshot. Output is budgeted to pass through context-mode untouched.",
+  "author": {
+    "name": "inkwhite",
+    "url": "https://github.com/INK-Q"
+  },
+  "homepage": "https://github.com/calvinxxw/agy-fast-claude",
+  "repository": "https://github.com/calvinxxw/agy-fast-claude",
+  "license": "MIT",
+  "keywords": [
+    "performance",
+    "latency",
+    "batch",
+    "search",
+    "edit",
+    "mcp",
+    "context-mode"
+  ]
+}

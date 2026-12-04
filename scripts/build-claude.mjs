@@ -1,0 +1,59 @@
+// Builds the standalone Claude Code plugin in claude-plugin/.
+// The Antigravity plugin (repo root: plugin.json, mcp_config.json, hooks.json, rules/, dist/)
+// is not touched: this script only bundles the two runtime entrypoints into claude-plugin/dist.
+// Usage: node scripts/build-claude.mjs
+import { build } from "esbuild";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const pluginDir = path.join(rootDir, "claude-plugin");
+const distDir = path.join(pluginDir, "dist");
+
+const entrypoints = [
+  {
+    in: path.join(rootDir, "src", "mcp-server.ts"),
+    out: path.join(distDir, "mcp-server.mjs"),
+    banner: "#!/usr/bin/env node\n// agy-fast MCP Stdio Server for Claude Code (bundled zero-dependency ESM)\n",
+  },
+  {
+    in: path.join(rootDir, "src", "session-start.ts"),
+    out: path.join(distDir, "session-start.mjs"),
+    banner: "// agy-fast SessionStart Hook for Claude Code (bundled zero-dependency ESM)\n",
+  },
+];
+
+await fs.mkdir(distDir, { recursive: true });
+for (const entry of entrypoints) {
+  await build({
+    entryPoints: [entry.in],
+    outfile: entry.out,
+    bundle: true,
+    platform: "node",
+    target: "node20",
+    format: "esm",
+    minify: false,
+    sourcemap: false,
+    legalComments: "none",
+    banner: { js: entry.banner },
+  });
+  const stat = await fs.stat(entry.out);
+  console.log(`Built ${path.relative(rootDir, entry.out)} (${(stat.size / 1024).toFixed(1)} KB)`);
+}
+
+// Keep the Claude manifest version in step with the shared source version.
+const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+for (const rel of [
+  path.join("claude-plugin", ".claude-plugin", "plugin.json"),
+  path.join(".claude-plugin", "marketplace.json"),
+]) {
+  const file = path.join(rootDir, rel);
+  const json = JSON.parse(await fs.readFile(file, "utf8"));
+  if (Array.isArray(json.plugins)) {
+    for (const p of json.plugins) if (p.name === "agy-fast") p.version = pkg.version;
+  } else {
+    json.version = pkg.version;
+  }
+  await fs.writeFile(file, `${JSON.stringify(json, null, 2)}\n`, "utf8");
+}

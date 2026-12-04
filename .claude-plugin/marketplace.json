@@ -1,0 +1,16 @@
+{
+  "name": "agy-fast",
+  "description": "Claude Code build of agy-fast: batched search, atomic multi-file edits, outlines and concurrent checks (context-mode compatible).",
+  "owner": {
+    "name": "inkwhite",
+    "url": "https://github.com/INK-Q"
+  },
+  "plugins": [
+    {
+      "name": "agy-fast",
+      "source": "./claude-plugin",
+      "description": "Batched search, atomic multi-hunk edits, outlines and concurrent checks for Claude Code (context-mode compatible).",
+      "version": "0.3.4"
+    }
+  ]
+}

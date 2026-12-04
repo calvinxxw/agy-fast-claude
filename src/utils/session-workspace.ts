@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isHomeOrSystemRoot } from "./snapshot.js";
+import { isClaudeCodeHost } from "./claude-host.js";
 
 export interface SessionWorkspacePayload {
   cwd?: unknown;
@@ -40,11 +41,20 @@ export function isSameOrSubdir(candidate: string, root: string): boolean {
   );
 }
 
-export function isInstalledPluginPath(dirPath: string): boolean {
+export function isInstalledPluginPath(
+  dirPath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   const posix = dirPath.replace(/\\/g, "/");
-  return /(?:^|\/)(?:\.gemini\/(?:config\/|antigravity[^/]*\/)?plugins|\.agents\/plugins)\/[^/]+(?:\/|$)/i.test(
-    posix,
-  );
+  if (
+    /(?:^|\/)(?:\.gemini\/(?:config\/|antigravity[^/]*\/)?plugins|\.agents\/plugins)\/[^/]+(?:\/|$)/i.test(
+      posix,
+    )
+  ) {
+    return true;
+  }
+  // Claude Code plugin cache: only consulted under Claude Code, so Antigravity is unaffected.
+  return isClaudeCodeHost(env) && /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(posix);
 }
 
 export interface DetectPluginInstallOptions {
@@ -73,7 +83,9 @@ export function detectPluginInstallDir(
   const resolvedCandidate = path.resolve(candidateDir);
   const canonCandidate = canonicalizeDirSync(resolvedCandidate);
 
-  for (const envRoot of [env.PLUGIN_ROOT, env.AGY_PLUGIN_ROOT]) {
+  const envRoots = [env.PLUGIN_ROOT, env.AGY_PLUGIN_ROOT];
+  if (isClaudeCodeHost(env)) envRoots.push(env.CLAUDE_PLUGIN_ROOT);
+  for (const envRoot of envRoots) {
     if (typeof envRoot === "string" && envRoot.trim()) {
       const trimmedEnvRoot = envRoot.trim();
       const resolvedEnvRoot = path.resolve(trimmedEnvRoot);
@@ -88,7 +100,7 @@ export function detectPluginInstallDir(
         if (
           !isDevCheckout ||
           isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) ||
-          isInstalledPluginPath(resolvedCandidate)
+          isInstalledPluginPath(resolvedCandidate, env)
         ) {
           return trimmedEnvRoot;
         }
@@ -103,8 +115,8 @@ export function detectPluginInstallDir(
       fs.existsSync(path.join(canonScriptRoot, "plugin.json")) &&
       !fs.existsSync(path.join(canonScriptRoot, "src", "mcp-server.ts"));
     if (
-      isInstalledPluginPath(resolvedCandidate) ||
-      isInstalledPluginPath(canonScriptRoot) ||
+      isInstalledPluginPath(resolvedCandidate, env) ||
+      isInstalledPluginPath(canonScriptRoot, env) ||
       isRuntimeOnlyInstall
     ) {
       return scriptPluginRoot;

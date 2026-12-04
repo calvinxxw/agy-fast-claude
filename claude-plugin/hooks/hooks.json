@@ -1,0 +1,16 @@
+{
+  "description": "agy-fast: compact workspace snapshot (git branch/status, top-level layout) at session start.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/session-start.mjs\" --host claude-code",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

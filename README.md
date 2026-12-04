@@ -36,6 +36,36 @@ English · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) ·
   <img src="assets/demo-before-after.gif" alt="agy-fast Before vs. After multi-file workflow comparison: 6 turns (48.2s) reduced to 2 turns (14.1s) with 0 disk spills" width="100%" />
 </p>
 
+## Claude Code Plugin
+
+This fork also ships a **standalone Claude Code plugin** in [`claude-plugin/`](claude-plugin) (its own `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/` and `dist/`), listed by the marketplace at `.claude-plugin/marketplace.json`. The Antigravity plugin at the repo root (`plugin.json`, `mcp_config.json`, `hooks.json`, `rules/`, installer, settings) is untouched, so both hosts use the same repo with separate configuration. Claude-specific behaviour only switches on when the process runs under Claude Code (`AGY_FAST_HOST_AGENT=claude-code` / `CLAUDE_PLUGIN_ROOT`).
+
+Rebuild the Claude runtime after changing `src/`: `node scripts/build-claude.mjs`.
+
+```text
+/plugin marketplace add calvinxxw/agy-fast-claude
+/plugin install agy-fast@agy-fast
+```
+
+For a local checkout: `claude --plugin-dir /path/to/agy-fast-claude/claude-plugin`.
+
+| Piece | Under Claude Code |
+| :--- | :--- |
+| MCP tools | `mcp__plugin_agy-fast_fast__{batch_search,apply_edits,quick_outline,read_slices,run_checks}` |
+| SessionStart | Workspace snapshot + one-line routing hint via `hookSpecificOutput.additionalContext` |
+| Routing rules | The `agy-fast` skill (replaces `rules/AGENTS.md`, which Claude Code does not load) |
+| Cache / spills | `$CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast` (not `~/.gemini`) |
+| Updates | `/plugin update`; the self-updater is forced off |
+
+### Running alongside context-mode
+
+[context-mode](https://github.com/mksglu/context-mode) runs a PostToolUse hook on **every** `mcp__*` tool and replaces any result over 4,096 UTF-8 bytes with an excerpt plus a `ctx_search(...)` pointer. agy-fast's own budget was 8,800 bytes with its own spill footer, so results between 4 KB and 8.8 KB were truncated twice and the `Full output saved:` path could be lost. Under Claude Code agy-fast now:
+
+- caps inline results at **3,800 bytes** (`AGY_FAST_INLINE_MAX_BYTES`, 2000–8800) so context-mode passes them through as-is;
+- tells the model to open spill files with `Read(offset, limit)` (context-mode denies unbounded `Read` of large files);
+- rewrites Antigravity-only wording (`read_file`, `run_command`, "Desktop 2.0 Hub") in its tool descriptions;
+- splits the work in the skill: agy-fast batches many small operations; context-mode handles single large raw outputs (`ctx_execute`, `ctx_search`).
+
 ## Quick Start
 
 **Requirements:** **Node.js >= 20** (no `npm install` needed — pre-built, unminified zero-dependency ESM bundles are included in `dist/`). Optional: [`ripgrep` (`rg`)](https://github.com/BurntSushi/ripgrep) for faster code search (automatically falls back to pure Node.js when absent).

@@ -1,3 +1,4 @@
+import { resolveInlineMaxBytes } from "./claude-host.js";
 // Matches standard ANSI CSI / OSC escape sequences
 const ANSI_REGEX =
   // eslint-disable-next-line no-control-regex
@@ -69,8 +70,12 @@ export function normalizeTerminalOutput(raw: string): string {
  * (`The output was large and was saved to: ...`), forcing an extra LLM turn
  * to read_file(output.txt). Keeping default tool responses <= 8,800 UTF-8 bytes
  * guarantees inline delivery with headroom for timestamp/JSON wrappers.
+ *
+ * Under Claude Code the ceiling drops to 3,800 bytes so context-mode's PostToolUse
+ * hook (which re-chunks any `mcp__.*` result over 4,096 bytes) never truncates an
+ * already-budgeted agy-fast response a second time. Override: AGY_FAST_INLINE_MAX_BYTES.
  */
-export const DEFAULT_INLINE_MAX_BYTES = 8_800;
+export const DEFAULT_INLINE_MAX_BYTES = resolveInlineMaxBytes(process.env);
 
 export type TruncateMode = "head" | "head-tail";
 

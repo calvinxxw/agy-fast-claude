@@ -1,0 +1,63 @@
+---
+name: agy-fast
+description: Use when a turn needs 2+ searches, 2+ edit hunks or files, an outline of large unknown files, or 2+ verification commands (typecheck/lint/test) — routes them to the agy-fast MCP tools (batch_search, apply_edits, quick_outline, read_slices, run_checks) and explains how they coexist with context-mode.
+---
+
+# agy-fast for Claude Code
+
+The MCP server `fast` exposes five tools as `mcp__plugin_agy-fast_fast__<tool>`. Each one packs N operations into one call: fewer round trips, one result.
+
+## Routing
+
+| Task | Tool |
+| :--- | :--- |
+| 1 search | built-in `Grep` / `Glob` |
+| ≥2 text/regex/glob/fuzzy/read-only `git` queries in the same turn | `batch_search` — pack them all in one call; start broad with `outputMode: "files_with_matches"` or `"count"` |
+| Known file, known range, or file ≤800 lines | built-in `Read` (use `offset`/`limit` on big files — context-mode denies unbounded Reads of large files) |
+| Unknown file >800 lines, or ≥3 unknown files >300 lines | `quick_outline` (max 40 paths), then `Read(offset, limit)` on the ranges it names |
+| A few tiny (≤120 line) slices alongside outlines | `read_slices` |
+| 1 hunk in 1 file | built-in `Edit` |
+| ≥2 hunks in one file, ≥2 files, or edit + verify | `apply_edits` (`bestEffort: true` for ≥3 files; omit `startLine`/`endLine` for unique targets; `verify: "<fast check>"`) |
+| 1 short command | built-in `Bash` |
+| ≥2 pass/fail commands (typecheck, lint, unit tests) | `run_checks` (`outputMode: "compact"` keeps a 1-line pass summary + failures) |
+
+Always pass `cwd` when working outside the project root. Never call `apply_edits` (or a write-side `run_checks`) in plan mode. If `apply_edits` reports corrupted nested arguments, do not retry it: fall back to parallel `Edit` calls.
+
+## With context-mode
+
+Both plugins are designed to cut context use; they split the work like this:
+
+- **agy-fast owns batching** (many small operations → one call). **context-mode owns big raw output** (logs, large JSON, web pages, files you need to analyze rather than read).
+- agy-fast results are capped at **3,800 UTF-8 bytes** under Claude Code (`AGY_FAST_INLINE_MAX_BYTES`). context-mode's PostToolUse hook rewrites any `mcp__*` result over 4,096 bytes into an excerpt + `ctx_search(...)` pointer; staying under it means agy-fast output arrives exactly as agy-fast formatted it, with no double truncation.
+- When agy-fast truncates, it ends with `[Full output saved: <path> …]`. Inspect that file with `Read(offset, limit)` or `batch_search` — or, to count/filter it, with `ctx_execute` and `file: "<path>"`. Do not `Read` it whole: context-mode will deny it.
+- **Builds and long test suites**: context-mode may deny a build command in `Bash` and point to `ctx_execute`. Use `run_checks` when you only need pass/fail + failures for several commands; use `ctx_execute` when you need to dig through one command's full output.
+- Prefer `ctx_search` for content already indexed by context-mode; prefer `batch_search` for fresh queries against the working tree.
+
+## Workers / subagents
+
+Subagents inherit the MCP tools. When a worker can only run shell commands, it can call the same engine directly (the plugin root is two levels above this skill's directory, `${CLAUDE_SKILL_DIR}/../..`):
+
+```bash
+node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli --help
+node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli check --compact "npm run typecheck" "npm run lint"
+node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli search --path src --text "foo" --git "status --short"
+node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli outline a.ts b.ts
+node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli edit --best-effort --from-file edits.json
+```
+
+## Schemas (short)
+
+- `batch_search`: `{ cwd?, queries: [{ type: "text"|"regex"|"glob"|"fuzzy"|"git", pattern, path?, glob?, fileType?, multiline?, outputMode?: "content"|"files_with_matches"|"count", sortBy?, caseSensitive?, contextLines?: 0..10, maxResults?: 1..200 }], maxChars? }` (1–20 queries; `glob` needs a pattern such as `"*"`; git is read-only)
+- `apply_edits`: `{ cwd?, edits: [{ path, hunks?: [{ target, replacement, startLine?, endLine?, replaceAll? }], create?: string, overwrite?: boolean }], dryRun?, bestEffort?, diff?, verify?: string, verifyTimeoutSec?, maxVerifyChars? }` (1–50 files; `create` XOR `hunks`)
+- `quick_outline`: `{ cwd?, paths: string[], maxChars? }` (max 40)
+- `read_slices`: `{ cwd?, outlines?: string[], slices?: [{ path, ranges: [[start, end], ...] }], lineRanges?: ["path:s-e,s2-e2"], maxChars? }`
+- `run_checks`: `{ cwd?, commands: [{ name?, command, cwd?, timeoutSec? }], concurrency?: 1..8, timeoutSec?, outputMode?: "compact"|"full", maxChars? }` (1–12)
+
+## Settings (environment)
+
+| Variable | Default under Claude Code | Effect |
+| :--- | :--- | :--- |
+| `AGY_FAST_INLINE_MAX_BYTES` | `3800` | Inline result ceiling (2000–8800). Raise only without context-mode. |
+| `AGY_FAST_CACHE_DIR` | `$CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast` | Spill files and config |
+| `AGY_FAST_AUTO_UPDATE` | `off` | Updates come from `/plugin update`, never the self-updater |
+| `AGY_FAST_TOOLS` | all | Comma list to register only some tools |

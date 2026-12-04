@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sliceUtf8Bytes } from "./output-filter.js";
+import { spillInspectHint } from "./claude-host.js";
 
 export type SpillToolName = "run_checks" | "apply_edits" | "batch_search";
 
@@ -126,7 +127,7 @@ export function formatSpillByteSize(bytes: number): string {
 }
 
 export function formatSpillFooter(filePath: string, byteLength: number): string {
-  return `\n... [Full output saved: ${filePath} (${formatSpillByteSize(byteLength)}); inspect with read_file(StartLine, EndLine) or batch_search]`;
+  return `\n... [Full output saved: ${filePath} (${formatSpillByteSize(byteLength)}); ${spillInspectHint()}]`;
 }
 
 export interface CappedSpillPayload {

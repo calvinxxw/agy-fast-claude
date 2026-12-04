@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "fast": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/mcp-server.mjs"],
+      "env": {
+        "AGY_FAST_HOST_AGENT": "claude-code",
+        "AGY_FAST_INLINE_MAX_BYTES": "3800",
+        "AGY_FAST_AUTO_UPDATE": "off"
+      }
+    }
+  }
+}

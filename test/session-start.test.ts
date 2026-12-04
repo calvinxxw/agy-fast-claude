@@ -129,6 +129,41 @@ describe("session-start hook", () => {
     assert.doesNotMatch(msg, /node_modules/);
   });
 
+  it("emits Claude Code hookSpecificOutput.additionalContext for a Claude SessionStart payload", async () => {
+    const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-claude-cache-"));
+    try {
+      const res = await runHook(
+        JSON.stringify({
+          session_id: "abc",
+          transcript_path: path.join(cacheDir, "t.jsonl"),
+          cwd: gitDir,
+          hook_event_name: "SessionStart",
+          source: "startup",
+        }),
+        {
+          CLAUDE_PLUGIN_ROOT: path.resolve(process.cwd()),
+          CLAUDE_PLUGIN_DATA: cacheDir,
+          AGY_FAST_AUTO_UPDATE: undefined,
+        },
+      );
+      assert.equal(res.code, 0);
+      assert.equal(res.stderr, "");
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.injectSteps, undefined);
+      assert.equal(parsed?.hookSpecificOutput?.hookEventName, "SessionStart");
+      const ctx: string = parsed?.hookSpecificOutput?.additionalContext;
+      assert.equal(typeof ctx, "string");
+      assert.match(ctx, /Git: branch/);
+      assert.match(ctx, /mcp__plugin_agy-fast_fast__/);
+      assert.doesNotMatch(ctx, /\[agy-fast compat\]/);
+      // Updater stays off under Claude Code: no update state is written to the cache dir.
+      const cacheEntries = await fs.readdir(cacheDir);
+      assert.ok(!cacheEntries.some((f) => /update/i.test(f)), `unexpected: ${cacheEntries.join(",")}`);
+    } finally {
+      await fs.rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
   it("works cleanly in non-git directories", async () => {
     const res = await runHook(JSON.stringify({ workspacePaths: [plainDir] }));
     assert.equal(res.code, 0);
