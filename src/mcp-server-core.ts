@@ -27,7 +27,7 @@ import {
   isFullAbsolutePath,
 } from "./utils/session-workspace.js";
 
-const SERVER_VERSION = "0.3.6";
+const SERVER_VERSION = "0.3.7";
 const DEFAULT_PLUGIN_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",

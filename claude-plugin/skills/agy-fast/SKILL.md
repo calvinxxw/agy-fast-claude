@@ -29,7 +29,7 @@ Both plugins are designed to cut context use; they split the work like this:
 
 - **agy-fast owns batching** (many small operations → one call). **context-mode owns big raw output** (logs, large JSON, web pages, files you need to analyze rather than read).
 - agy-fast results are capped at **3,800 UTF-8 bytes** under Claude Code (`AGY_FAST_INLINE_MAX_BYTES`). context-mode's PostToolUse hook rewrites any `mcp__*` result over 4,096 bytes into an excerpt + `ctx_search(...)` pointer; staying under it means agy-fast output arrives exactly as agy-fast formatted it, with no double truncation.
-- When agy-fast truncates, it ends with `[Full output saved: <path> …]`. Inspect that file with `Read(offset, limit)` or `batch_search` — or, to count/filter it, with `ctx_execute` and `file: "<path>"`. Do not `Read` it whole: context-mode will deny it.
+- When agy-fast truncates, it ends with `[Full output saved: <path> …]`. Inspect that file with `Read(offset, limit)` or `batch_search` with `path: "<path>"` — or, to count/filter it, with `ctx_execute` reading the literal path inside the code (e.g. `fs.readFileSync("<path>")`). Do not pass it as `ctx_execute`'s `file:` argument: spill files live outside the project (under the plugin data dir), and context-mode refuses `file:` paths outside the project and added folders. Do not `Read` it whole: context-mode will deny it.
 - **Builds and long test suites**: context-mode may deny a build command in `Bash` and point to `ctx_execute`. Use `run_checks` when you only need pass/fail + failures for several commands; use `ctx_execute` when you need to dig through one command's full output.
 - Prefer `ctx_search` for content already indexed by context-mode; prefer `batch_search` for fresh queries against the working tree.
 
