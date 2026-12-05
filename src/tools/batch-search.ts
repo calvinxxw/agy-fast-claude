@@ -2473,7 +2473,7 @@ async function executeSingleQuery(
 export async function runBatchSearch(
   input: BatchSearchInput,
   options: BatchSearchRuntimeOptions = {},
-): Promise<{ text: string; isError: boolean }> {
+): Promise<{ text: string; isError: boolean; rawBytes?: number }> {
   const parsedQueries = parseMaybeJsonArray(input?.queries);
   if (!parsedQueries.ok) {
     if (
@@ -2728,7 +2728,7 @@ export async function runBatchSearch(
           withFooter.length <= maxChars &&
           Buffer.byteLength(withFooter, "utf8") <= maxBytes
         ) {
-          return { text: withFooter, isError: allFailed };
+          return { text: withFooter, isError: allFailed, rawBytes: Buffer.byteLength(joined, "utf8") };
         }
       }
     }
@@ -2737,6 +2737,7 @@ export async function runBatchSearch(
   return {
     text: renderWithOptionalTip(maxChars, maxBytes, wasTruncated),
     isError: allFailed,
+    rawBytes: Buffer.byteLength(joined, "utf8"),
   };
 }
 

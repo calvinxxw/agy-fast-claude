@@ -199,7 +199,7 @@ function shrinkPassBlocks(
 export async function runChecks(
   input: RunChecksInput,
   budgetMs = MCP_CALL_BUDGET_SEC * 1000,
-): Promise<{ text: string; isError: boolean }> {
+): Promise<{ text: string; isError: boolean; rawBytes?: number }> {
   const parsedCommands = parseMaybeJsonArray(input?.commands);
   if (!parsedCommands.ok) {
     if (
@@ -898,8 +898,10 @@ export async function runChecks(
   };
 
   const initial = renderOutput(maxChars, maxBytes);
+  const fullContent = buildRunChecksSpillContent(summaryHeader, outcomes);
+  const rawBytes = Buffer.byteLength(fullContent, "utf8");
   if (initial.truncated) {
-    const spillContent = buildRunChecksSpillContent(summaryHeader, outcomes);
+    const spillContent = fullContent;
     const reservation = reserveSpill({
       tool: "run_checks",
       rawContent: spillContent,
@@ -920,13 +922,13 @@ export async function runChecks(
           withFooter.length <= maxChars &&
           Buffer.byteLength(withFooter, "utf8") <= maxBytes
         ) {
-          return { text: withFooter, isError };
+          return { text: withFooter, isError, rawBytes };
         }
       }
     }
   }
 
-  return { text: initial.text, isError };
+  return { text: initial.text, isError, rawBytes };
 }
 
 function buildRunChecksSpillContent(

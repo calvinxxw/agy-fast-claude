@@ -2261,7 +2261,7 @@ function packCompactDiffsWithinBudget(diffBlocks: string[], maxBytes: number): s
 
 export async function runApplyEdits(
   input: ApplyEditsInput,
-): Promise<{ text: string; isError: boolean }> {
+): Promise<{ text: string; isError: boolean; rawBytes?: number }> {
   const parsedEdits = parseMaybeJsonArray(input?.edits);
   if (!parsedEdits.ok) {
     if (
@@ -2997,6 +2997,7 @@ export async function runApplyEdits(
     let finalText = initialVerify.text;
     let appliedSection = initialVerify.appliedSection;
     let spillFooter = "";
+    let rawBytes: number | undefined;
 
     if (initialVerify.verifyTruncated) {
       const rawOut = normalizeTerminalOutput(res.stdout);
@@ -3010,6 +3011,8 @@ export async function runApplyEdits(
             : "TIMED OUT (no output)"
           : rawCombined || "(no output)";
       const rawVerifySpill = `Verify [${status} in ${res.durationMs}ms] \`${verifySpec.command}\`:\n${rawVerifyBody}\n`;
+      rawBytes =
+        Buffer.byteLength(appliedFull, "utf8") + Buffer.byteLength(rawVerifySpill, "utf8");
       const reservation = reserveSpill({
         tool: "apply_edits",
         rawContent: rawVerifySpill,
@@ -3060,6 +3063,7 @@ export async function runApplyEdits(
     return {
       text: spillFooter ? `${finalText}${spillFooter}` : finalText,
       isError: false,
+      rawBytes,
     };
   }
 

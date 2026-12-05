@@ -1,5 +1,6 @@
 import { applyClaudeCodeEnvDefaults } from "./utils/claude-host.js";
 import { runAgyFastCli } from "./cli-runner.js";
+import { readStatsEntries, renderStatsReport, resolveStatsDir } from "./utils/token-stats.js";
 import {
   createAgyFastServer,
   parseMcpServerCliArgs,
@@ -34,6 +35,12 @@ function main(): void {
         );
         process.exitCode = 1;
       });
+    return;
+  }
+  if (process.argv[2] === "--stats") {
+    void readStatsEntries(resolveStatsDir(process.env)).then((entries) => {
+      process.stdout.write(renderStatsReport(entries));
+    });
     return;
   }
 

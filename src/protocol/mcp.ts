@@ -21,6 +21,8 @@ export interface McpClientInfo {
 export interface McpToolResult {
   text: string;
   isError?: boolean;
+  /** Bytes the tool produced before fitting `text` to the inline budget (stats only; never sent). */
+  rawBytes?: number;
 }
 
 export type McpToolHandler = (
@@ -73,6 +75,7 @@ export class McpStdioServer {
   private stdinEnded = false;
   private onDrainExit?: () => void;
   private readonly onWorkspaceRoots?: (paths: string[]) => void;
+  private readonly onToolResult?: (toolName: string, result: McpToolResult) => void;
   private readonly shouldRequestRoots?: (
     toolName: string,
     args: Record<string, unknown>,
@@ -100,6 +103,8 @@ export class McpStdioServer {
     version: string;
     // Receives the client's workspace root directories (MCP roots).
     onWorkspaceRoots?: (paths: string[]) => void;
+    // Observes every completed tool call (byte stats). Must not throw; errors are swallowed.
+    onToolResult?: (toolName: string, result: McpToolResult) => void;
     // Optional predicate to skip lazy roots/list when a tool call already specifies an absolute cwd.
     shouldRequestRoots?: (
       toolName: string,
@@ -119,6 +124,7 @@ export class McpStdioServer {
     this.serverVersion = options.version;
     this.instructions = options.instructions?.trim() || undefined;
     this.onWorkspaceRoots = options.onWorkspaceRoots;
+    this.onToolResult = options.onToolResult;
     this.shouldRequestRoots = options.shouldRequestRoots;
     this.onInitialize = options.onInitialize;
     this.rootsTimeoutMs =
@@ -475,6 +481,11 @@ export class McpStdioServer {
           await this.waitForRoots();
         }
         const res = await tool.handler(args);
+        try {
+          this.onToolResult?.(name, res);
+        } catch {
+          // Stats are best-effort.
+        }
         return {
           jsonrpc: "2.0",
           id,

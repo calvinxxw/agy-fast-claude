@@ -11,6 +11,12 @@ import {
   serverInstructions,
   type HostTerms,
 } from "./utils/claude-host.js";
+import {
+  appendStatsEntry,
+  buildStatsEntry,
+  isStatsEnabled,
+  resolveStatsDir,
+} from "./utils/token-stats.js";
 import { runApplyEdits, type ApplyEditsInput } from "./tools/apply-edits.js";
 import { runBatchSearch, type BatchSearchInput } from "./tools/batch-search.js";
 import {
@@ -678,6 +684,14 @@ export function createAgyFastServer(
     name: "agy-fast",
     version: SERVER_VERSION,
     instructions: serverInstructions(terms),
+    onToolResult: isStatsEnabled(env)
+      ? (toolName, res) => {
+          appendStatsEntry(
+            resolveStatsDir(env),
+            buildStatsEntry(toolName, res.text, res.rawBytes, Boolean(res.isError)),
+          );
+        }
+      : undefined,
     shouldRequestRoots: (_toolName, args) => {
       const rawCwd = args.cwd;
       if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {

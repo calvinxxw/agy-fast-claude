@@ -3309,7 +3309,7 @@ function packOutlineToBudget(
 
 export async function runReadSlices(
   input: ReadSlicesInput,
-): Promise<{ text: string; isError: boolean }> {
+): Promise<{ text: string; isError: boolean; rawBytes?: number }> {
   const corruptedItems: CorruptedItem[] = [];
   let outlines: string[] = [];
   let sliceFormatError: string | null = null;
@@ -3753,12 +3753,13 @@ export async function runReadSlices(
   return {
     text: applyTip ? `${body}${activeTip}` : body,
     isError: allFailed,
+    rawBytes,
   };
 }
 
 export async function runQuickOutline(
   input: QuickOutlineInput,
-): Promise<{ text: string; isError: boolean }> {
+): Promise<{ text: string; isError: boolean; rawBytes?: number }> {
   const rawInput = input as Record<string, unknown> | undefined;
   const rawPaths =
     rawInput?.paths !== undefined

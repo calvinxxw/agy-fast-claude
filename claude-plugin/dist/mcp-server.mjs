@@ -5182,6 +5182,7 @@ ${summaryLines.join("\n")}`;
     let finalText = initialVerify.text;
     let appliedSection = initialVerify.appliedSection;
     let spillFooter = "";
+    let rawBytes;
     if (initialVerify.verifyTruncated) {
       const rawOut = normalizeTerminalOutput(res.stdout);
       const rawErr = normalizeTerminalOutput(res.stderr);
@@ -5191,6 +5192,7 @@ ${rawCombined}` : "TIMED OUT (no output)" : rawCombined || "(no output)";
       const rawVerifySpill = `Verify [${status} in ${res.durationMs}ms] \`${verifySpec.command}\`:
 ${rawVerifyBody}
 `;
+      rawBytes = Buffer.byteLength(appliedFull, "utf8") + Buffer.byteLength(rawVerifySpill, "utf8");
       const reservation = reserveSpill({
         tool: "apply_edits",
         rawContent: rawVerifySpill,
@@ -5232,7 +5234,8 @@ ${packedDiff}`;
     }
     return {
       text: spillFooter ? `${finalText}${spillFooter}` : finalText,
-      isError: false
+      isError: false,
+      rawBytes
     };
   }
   if (includeDiff) {
@@ -7443,14 +7446,15 @@ async function runBatchSearch(input, options = {}) {
         );
         const withFooter = `${reducedText}${footer}`;
         if (withFooter.length <= maxChars && Buffer.byteLength(withFooter, "utf8") <= maxBytes) {
-          return { text: withFooter, isError: allFailed };
+          return { text: withFooter, isError: allFailed, rawBytes: Buffer.byteLength(joined, "utf8") };
         }
       }
     }
   }
   return {
     text: renderWithOptionalTip(maxChars, maxBytes, wasTruncated),
-    isError: allFailed
+    isError: allFailed,
+    rawBytes: Buffer.byteLength(joined, "utf8")
   };
 }
 function patternTargetsHidden(pattern) {
@@ -10526,7 +10530,8 @@ ERROR: ${err instanceof Error ? err.message : String(err)}`,
   );
   return {
     text: applyTip ? `${body}${activeTip}` : body,
-    isError: allFailed
+    isError: allFailed,
+    rawBytes
   };
 }
 async function runQuickOutline(input) {
@@ -11275,8 +11280,10 @@ $ ${spec.command}
     return { text, truncated, bodyBudget, bodyByteBudget };
   };
   const initial = renderOutput(maxChars, maxBytes);
+  const fullContent = buildRunChecksSpillContent(summaryHeader, outcomes);
+  const rawBytes = Buffer.byteLength(fullContent, "utf8");
   if (initial.truncated) {
-    const spillContent = buildRunChecksSpillContent(summaryHeader, outcomes);
+    const spillContent = fullContent;
     const reservation = reserveSpill({
       tool: "run_checks",
       rawContent: spillContent,
@@ -11294,12 +11301,12 @@ $ ${spec.command}
         );
         const withFooter = `${reduced.text}${footer}`;
         if (withFooter.length <= maxChars && Buffer.byteLength(withFooter, "utf8") <= maxBytes) {
-          return { text: withFooter, isError };
+          return { text: withFooter, isError, rawBytes };
         }
       }
     }
   }
-  return { text: initial.text, isError };
+  return { text: initial.text, isError, rawBytes };
 }
 function buildRunChecksSpillContent(summaryHeader, outcomes) {
   const sections = [summaryHeader];
@@ -12111,10 +12118,143 @@ function shouldCliExitNonZero(tool, result) {
   ) || tool === "apply_edits" && /(?:^|\n)Verify \[(?:FAIL|TIMEOUT|ERROR)\b/.test(result.text);
 }
 
-// src/mcp-server-core.ts
-import fs8 from "node:fs";
+// src/utils/token-stats.ts
+import fsSync, { promises as fs7 } from "node:fs";
 import os5 from "node:os";
-import path9 from "node:path";
+import path8 from "node:path";
+var STATS_FILE = "stats.jsonl";
+var STATS_OLD_FILE = "stats.old.jsonl";
+var MAX_STATS_BYTES = 2 * 1024 * 1024;
+var BYTES_PER_TOKEN = 4;
+function isStatsEnabled(env) {
+  const v = (env.AGY_FAST_STATS ?? "").trim().toLowerCase();
+  return !(v === "off" || v === "0" || v === "false");
+}
+function resolveStatsDir(env) {
+  const explicit = env.AGY_FAST_STATS_DIR?.trim();
+  if (explicit) return path8.resolve(explicit);
+  const cache = env.AGY_FAST_CACHE_DIR?.trim() || defaultCacheDir(env);
+  if (cache) return path8.resolve(cache);
+  return path8.join(os5.homedir(), ".claude", "cache", "agy-fast");
+}
+function buildStatsEntry(tool, text, rawBytes, isError, now = Date.now()) {
+  const sent = Buffer.byteLength(text, "utf8");
+  const raw = typeof rawBytes === "number" && Number.isFinite(rawBytes) && rawBytes > sent ? Math.trunc(rawBytes) : sent;
+  const entry = { t: now, tool, raw, sent };
+  if (isError) entry.err = true;
+  return entry;
+}
+function appendStatsEntry(dir, entry) {
+  try {
+    fsSync.mkdirSync(dir, { recursive: true });
+    const file = path8.join(dir, STATS_FILE);
+    try {
+      if (fsSync.statSync(file).size > MAX_STATS_BYTES) {
+        fsSync.renameSync(file, path8.join(dir, STATS_OLD_FILE));
+      }
+    } catch {
+    }
+    fsSync.appendFileSync(file, `${JSON.stringify(entry)}
+`, "utf8");
+  } catch {
+  }
+}
+function parseStatsLines(text) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const j = JSON.parse(line);
+      if (typeof j.t === "number" && typeof j.tool === "string" && typeof j.raw === "number" && typeof j.sent === "number") {
+        out.push({ t: j.t, tool: j.tool, raw: j.raw, sent: j.sent, err: j.err === true });
+      }
+    } catch {
+    }
+  }
+  return out;
+}
+async function readStatsEntries(dir) {
+  const entries = [];
+  for (const name of [STATS_OLD_FILE, STATS_FILE]) {
+    try {
+      entries.push(...parseStatsLines(await fs7.readFile(path8.join(dir, name), "utf8")));
+    } catch {
+    }
+  }
+  return entries;
+}
+function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+function pct(saved, raw) {
+  return raw > 0 ? `${(saved / raw * 100).toFixed(1)}%` : "0.0%";
+}
+function addTo(map, key, e) {
+  const cur = map.get(key) ?? { calls: 0, raw: 0, sent: 0 };
+  cur.calls++;
+  cur.raw += e.raw;
+  cur.sent += e.sent;
+  map.set(key, cur);
+}
+function startOfLocalDay(now) {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+function renderStatsReport(entries, now = Date.now()) {
+  if (entries.length === 0) {
+    return "agy-fast stats: no tool calls recorded yet.\n";
+  }
+  const all = { calls: 0, raw: 0, sent: 0 };
+  const today = { calls: 0, raw: 0, sent: 0 };
+  const byTool = /* @__PURE__ */ new Map();
+  const dayStart = startOfLocalDay(now);
+  let first = Infinity;
+  for (const e of entries) {
+    all.calls++;
+    all.raw += e.raw;
+    all.sent += e.sent;
+    if (e.t >= dayStart) {
+      today.calls++;
+      today.raw += e.raw;
+      today.sent += e.sent;
+    }
+    if (e.t < first) first = e.t;
+    addTo(byTool, e.tool, e);
+  }
+  const row = (label, x) => {
+    const saved = x.raw - x.sent;
+    return `  ${label.padEnd(16)}${String(x.calls).padStart(7)}${formatBytes(x.raw).padStart(11)}${formatBytes(x.sent).padStart(11)}${formatBytes(saved).padStart(11)}${pct(saved, x.raw).padStart(8)}`;
+  };
+  const header = `  ${"".padEnd(16)}${"Calls".padStart(7)}${"Raw".padStart(11)}${"Sent".padStart(11)}${"Kept out".padStart(11)}${"%".padStart(8)}`;
+  const savedAll = all.raw - all.sent;
+  const lines = [
+    "agy-fast stats",
+    `since ${new Date(first).toISOString().slice(0, 10)} \xB7 ${all.calls} calls`,
+    `  ${formatBytes(all.raw)} produced, ${formatBytes(all.sent)} sent: ${formatBytes(savedAll)} kept out (${pct(savedAll, all.raw)})`,
+    `  about ${Math.round(savedAll / BYTES_PER_TOKEN).toLocaleString("en-US")} tokens kept out (at ${BYTES_PER_TOKEN} bytes per token)`,
+    "",
+    header,
+    row("all-time", all),
+    row("today", today),
+    "",
+    "By tool",
+    header,
+    ...[...byTool.entries()].sort((a, b) => b[1].raw - b[1].sent - (a[1].raw - a[1].sent)).map(([tool, x]) => row(tool, x)),
+    "",
+    "Raw = output before agy-fast fitted it to the inline budget (full command output,",
+    "all search matches, whole slices); it does not count round trips saved by batching."
+  ];
+  return `${lines.join("\n")}
+`;
+}
+
+// src/mcp-server-core.ts
+import fs9 from "node:fs";
+import os6 from "node:os";
+import path10 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/protocol/mcp.ts
@@ -12138,6 +12278,7 @@ var McpStdioServer = class {
   stdinEnded = false;
   onDrainExit;
   onWorkspaceRoots;
+  onToolResult;
   shouldRequestRoots;
   onInitialize;
   sendToClient;
@@ -12158,6 +12299,7 @@ var McpStdioServer = class {
     this.serverVersion = options.version;
     this.instructions = options.instructions?.trim() || void 0;
     this.onWorkspaceRoots = options.onWorkspaceRoots;
+    this.onToolResult = options.onToolResult;
     this.shouldRequestRoots = options.shouldRequestRoots;
     this.onInitialize = options.onInitialize;
     this.rootsTimeoutMs = typeof options.rootsTimeoutMs === "number" && Number.isFinite(options.rootsTimeoutMs) && options.rootsTimeoutMs > 0 ? Math.trunc(options.rootsTimeoutMs) : ROOTS_REQUEST_TIMEOUT_MS;
@@ -12442,6 +12584,10 @@ var McpStdioServer = class {
           await this.waitForRoots();
         }
         const res = await tool.handler(args);
+        try {
+          this.onToolResult?.(name, res);
+        } catch {
+        }
         return {
           jsonrpc: "2.0",
           id,
@@ -12761,8 +12907,8 @@ ${serialized}`);
 };
 
 // src/utils/session-workspace.ts
-import fs7 from "node:fs";
-import path8 from "node:path";
+import fs8 from "node:fs";
+import path9 from "node:path";
 
 // src/utils/snapshot.ts
 var SNAPSHOT_COLLAPSE_DIRS = /* @__PURE__ */ new Set([
@@ -12801,12 +12947,12 @@ var MANIFEST_SKIP_SUBDIRS_LOWER = new Set(
 
 // src/utils/session-workspace.ts
 function isFullAbsolutePath(dirPath) {
-  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dirPath) : path8.isAbsolute(dirPath);
+  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dirPath) : path9.isAbsolute(dirPath);
 }
 function canonicalizeDirSync(dirPath) {
-  const resolved = path8.resolve(dirPath);
+  const resolved = path9.resolve(dirPath);
   try {
-    return typeof fs7.realpathSync.native === "function" ? fs7.realpathSync.native(resolved) : fs7.realpathSync(resolved);
+    return typeof fs8.realpathSync.native === "function" ? fs8.realpathSync.native(resolved) : fs8.realpathSync(resolved);
   } catch {
     return resolved;
   }
@@ -12815,27 +12961,27 @@ function isSameOrSubdir(candidate, root) {
   const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
   const normCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
   const normRoot = caseInsensitive ? root.toLowerCase() : root;
-  const rel = path8.relative(normRoot, normCandidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path8.sep}`) && !path8.isAbsolute(rel);
+  const rel = path9.relative(normRoot, normCandidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path9.sep}`) && !path9.isAbsolute(rel);
 }
 function isInstalledPluginPath(dirPath) {
   return /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(dirPath.replace(/\\/g, "/"));
 }
 function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.env, options = {}) {
   const allowLinkedDevCheckout = options.allowLinkedDevCheckout === true;
-  const resolvedCandidate = path8.resolve(candidateDir);
+  const resolvedCandidate = path9.resolve(candidateDir);
   const canonCandidate = canonicalizeDirSync(resolvedCandidate);
   for (const envRoot of [env.CLAUDE_PLUGIN_ROOT]) {
     if (typeof envRoot === "string" && envRoot.trim()) {
       const trimmedEnvRoot = envRoot.trim();
-      const resolvedEnvRoot = path8.resolve(trimmedEnvRoot);
+      const resolvedEnvRoot = path9.resolve(trimmedEnvRoot);
       const canonEnvRoot = canonicalizeDirSync(resolvedEnvRoot);
       if (isSameOrSubdir(canonCandidate, canonEnvRoot)) {
         if (!allowLinkedDevCheckout) {
           return trimmedEnvRoot;
         }
-        const isDevCheckout = fs7.existsSync(
-          path8.join(canonEnvRoot, "src", "mcp-server.ts")
+        const isDevCheckout = fs8.existsSync(
+          path9.join(canonEnvRoot, "src", "mcp-server.ts")
         );
         if (!isDevCheckout || isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) || isInstalledPluginPath(resolvedCandidate)) {
           return trimmedEnvRoot;
@@ -12843,10 +12989,10 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
       }
     }
   }
-  const resolvedScriptRoot = path8.resolve(scriptPluginRoot);
+  const resolvedScriptRoot = path9.resolve(scriptPluginRoot);
   const canonScriptRoot = canonicalizeDirSync(resolvedScriptRoot);
   if (isSameOrSubdir(canonCandidate, canonScriptRoot)) {
-    const isRuntimeOnlyInstall = fs7.existsSync(path8.join(canonScriptRoot, ".claude-plugin", "plugin.json")) && !fs7.existsSync(path8.join(canonScriptRoot, "src", "mcp-server.ts"));
+    const isRuntimeOnlyInstall = fs8.existsSync(path9.join(canonScriptRoot, ".claude-plugin", "plugin.json")) && !fs8.existsSync(path9.join(canonScriptRoot, "src", "mcp-server.ts"));
     if (isInstalledPluginPath(resolvedCandidate) || isInstalledPluginPath(canonScriptRoot) || isRuntimeOnlyInstall) {
       return scriptPluginRoot;
     }
@@ -12855,9 +13001,9 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = true ? "0.4.6" : "0.0.0-dev";
-var DEFAULT_PLUGIN_ROOT = path9.resolve(
-  path9.dirname(fileURLToPath2(import.meta.url)),
+var SERVER_VERSION = true ? "0.4.7" : "0.0.0-dev";
+var DEFAULT_PLUGIN_ROOT = path10.resolve(
+  path10.dirname(fileURLToPath2(import.meta.url)),
   ".."
 );
 var ALL_MCP_TOOLS = [
@@ -13057,14 +13203,14 @@ function isSameDir(a, b) {
 }
 function detectNonWorkspaceCwd(env, currentCwd) {
   const canonCwd = canonicalizeDirSync(currentCwd);
-  if (path9.parse(canonCwd).root === canonCwd) {
+  if (path10.parse(canonCwd).root === canonCwd) {
     return { dir: canonCwd, place: "the filesystem root" };
   }
   const driveHome = process.platform === "win32" && typeof env.HOMEDRIVE === "string" && typeof env.HOMEPATH === "string" && env.HOMEDRIVE.trim() && env.HOMEPATH.trim() ? `${env.HOMEDRIVE.trim()}${env.HOMEPATH.trim()}` : "";
   const homes = [env.HOME, env.USERPROFILE, driveHome].map((h) => typeof h === "string" ? h.trim() : "").filter((h) => h && isFullAbsolutePath(h));
   if (homes.length === 0 && env === process.env) {
     try {
-      const osHome = os5.homedir();
+      const osHome = os6.homedir();
       if (isFullAbsolutePath(osHome)) homes.push(osHome);
     } catch {
     }
@@ -13105,16 +13251,16 @@ function extractLineRangePathPrefix(spec) {
   return trimmed.slice(0, colonIdx).trim();
 }
 function nearestExistingDirSync(targetPath) {
-  let cur = path9.resolve(targetPath);
+  let cur = path10.resolve(targetPath);
   for (let depth = 0; depth < 32; depth++) {
     try {
-      const st = fs8.statSync(cur);
+      const st = fs9.statSync(cur);
       if (st.isDirectory()) return cur;
-      const parent = path9.dirname(cur);
+      const parent = path10.dirname(cur);
       if (parent === cur) return null;
       cur = parent;
     } catch {
-      const parent = path9.dirname(cur);
+      const parent = path10.dirname(cur);
       if (parent === cur) return null;
       cur = parent;
     }
@@ -13327,11 +13473,11 @@ function createAgyFastServer(options = {}) {
         value: { ...args, cwd: void 0 }
       };
     }
-    if (!path9.isAbsolute(rawCwd) && !isHomePath) {
+    if (!path10.isAbsolute(rawCwd) && !isHomePath) {
       if (defaultCwd) {
         return {
           ok: true,
-          value: { ...args, cwd: path9.resolve(defaultCwd, rawCwd) }
+          value: { ...args, cwd: path10.resolve(defaultCwd, rawCwd) }
         };
       }
       const pluginFallbackDir = detectPluginInstallCwd(
@@ -13359,6 +13505,12 @@ function createAgyFastServer(options = {}) {
     name: "agy-fast",
     version: SERVER_VERSION,
     instructions: serverInstructions(terms),
+    onToolResult: isStatsEnabled(env) ? (toolName, res) => {
+      appendStatsEntry(
+        resolveStatsDir(env),
+        buildStatsEntry(toolName, res.text, res.rawBytes, Boolean(res.isError))
+      );
+    } : void 0,
     shouldRequestRoots: (_toolName, args) => {
       const rawCwd = args.cwd;
       if (rawCwd !== void 0 && rawCwd !== null && typeof rawCwd !== "string") {
@@ -13367,12 +13519,12 @@ function createAgyFastServer(options = {}) {
       if (typeof rawCwd !== "string" || !rawCwd.trim()) return true;
       const trimmed = rawCwd.trim();
       const isHome = trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\");
-      return !path9.isAbsolute(trimmed) && !isHome;
+      return !path10.isAbsolute(trimmed) && !isHome;
     },
     onWorkspaceRoots: (paths) => {
       for (const candidate of paths) {
         try {
-          if (fs8.statSync(candidate).isDirectory()) {
+          if (fs9.statSync(candidate).isDirectory()) {
             defaultCwd = candidate;
             return;
           }
@@ -13572,6 +13724,12 @@ function main() {
 `
       );
       process.exitCode = 1;
+    });
+    return;
+  }
+  if (process.argv[2] === "--stats") {
+    void readStatsEntries(resolveStatsDir(process.env)).then((entries) => {
+      process.stdout.write(renderStatsReport(entries));
     });
     return;
   }
