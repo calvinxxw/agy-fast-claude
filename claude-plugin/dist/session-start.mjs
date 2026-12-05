@@ -1,176 +1,19 @@
-// agy-fast SessionStart Hook for Claude Code (bundled zero-dependency ESM)
+// agy-fast SessionStart Hook (bundled zero-dependency ESM)
 
 
 // src/session-start.ts
-import { promises as fs4 } from "node:fs";
-import path7 from "node:path";
+import path5 from "node:path";
 import { fileURLToPath } from "node:url";
 
-// src/utils/claude-host.ts
-import os from "node:os";
-import path from "node:path";
-var CLAUDE_CODE_HOST_AGENT = "claude-code";
-var CLAUDE_CODE_INLINE_MAX_BYTES = 3800;
-var ANTIGRAVITY_INLINE_MAX_BYTES = 8800;
-var MIN_INLINE_MAX_BYTES = 2e3;
-function isClaudeCodeHost(env = process.env, argv = process.argv) {
-  const agent = env.AGY_FAST_HOST_AGENT?.trim().toLowerCase();
-  if (agent) return agent === CLAUDE_CODE_HOST_AGENT;
-  if (argv.includes(`--host=${CLAUDE_CODE_HOST_AGENT}`)) return true;
-  const hostIdx = argv.indexOf("--host");
-  if (hostIdx >= 0 && argv[hostIdx + 1] === CLAUDE_CODE_HOST_AGENT) return true;
-  return typeof env.CLAUDE_PLUGIN_ROOT === "string" && env.CLAUDE_PLUGIN_ROOT.trim() !== "";
-}
-var CLAUDE_CODE_ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
-function resolveInlineMaxBytes(env = process.env, argv = process.argv) {
-  const raw = env.AGY_FAST_INLINE_MAX_BYTES?.trim();
-  if (raw) {
-    const n = Number(raw);
-    if (Number.isFinite(n)) {
-      return Math.max(MIN_INLINE_MAX_BYTES, Math.min(ANTIGRAVITY_INLINE_MAX_BYTES, Math.trunc(n)));
-    }
-  }
-  return isClaudeCodeHost(env, argv) ? CLAUDE_CODE_INLINE_MAX_BYTES : ANTIGRAVITY_INLINE_MAX_BYTES;
-}
-function homeDir(env) {
-  const fromEnv = process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
-  if (fromEnv && fromEnv.trim()) return fromEnv.trim();
-  try {
-    return os.homedir();
-  } catch {
-    return "";
-  }
-}
-function isUsableAbsolute(p) {
-  return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
-}
-function resolveSnapshotIncludesGit(claudeHost, env = process.env) {
-  const raw = env.AGY_FAST_SNAPSHOT_GIT?.trim().toLowerCase();
-  if (raw && ["on", "1", "true", "yes"].includes(raw)) return true;
-  if (raw && ["off", "0", "false", "no"].includes(raw)) return false;
-  return !claudeHost;
-}
-function applyClaudeCodeEnvDefaults(env = process.env, argv = process.argv) {
-  if (!isClaudeCodeHost(env, argv)) return false;
-  env.AGY_FAST_HOST_AGENT ??= CLAUDE_CODE_HOST_AGENT;
-  const pluginRoot = env.CLAUDE_PLUGIN_ROOT?.trim();
-  if (isUsableAbsolute(pluginRoot) && !env.PLUGIN_ROOT?.trim()) {
-    env.PLUGIN_ROOT = pluginRoot;
-  }
-  if (!isUsableAbsolute(env.AGY_FAST_CACHE_DIR)) {
-    const data = env.CLAUDE_PLUGIN_DATA?.trim();
-    if (isUsableAbsolute(data)) {
-      env.AGY_FAST_CACHE_DIR = data;
-    } else {
-      const home = homeDir(env);
-      if (home) env.AGY_FAST_CACHE_DIR = path.join(home, ".claude", "cache", "agy-fast");
-      else delete env.AGY_FAST_CACHE_DIR;
-    }
-  }
-  if (!env.AGY_FAST_AUTO_UPDATE?.trim()) env.AGY_FAST_AUTO_UPDATE = "off";
-  return true;
-}
-function resolveHostTerms(env = process.env, argv = process.argv) {
-  const inlineMaxBytes = resolveInlineMaxBytes(env, argv);
-  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
-  if (isClaudeCodeHost(env, argv)) {
-    const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
-    return {
-      claudeCode: true,
-      inlineMaxBytes,
-      capLabel,
-      rangedRead: "Read(offset, limit)",
-      shell: "Bash",
-      cwdNote: "cwd defaults to the project root; set it for paths outside",
-      bulkReadAdvice: `For more known lines, use ${shortRead}.`,
-      sliceTruncationTip: `
-[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
-    };
-  }
-  return {
-    claudeCode: false,
-    inlineMaxBytes,
-    capLabel,
-    rangedRead: "read_file(StartLine, EndLine)",
-    shell: "run_command",
-    cwdNote: "Absolute cwd if no roots/list (Desktop 2.0 Hub)",
-    bulkReadAdvice: "For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check).",
-    sliceTruncationTip: `
-[tip: MCP responses are hard-capped <=${capLabel} inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]`
-  };
-}
-var HOST_TERMS = resolveHostTerms();
-
-// src/utils/output-filter.ts
-var DEFAULT_INLINE_MAX_BYTES = resolveInlineMaxBytes(process.env);
-function sliceUtf8Bytes(text, maxBytes) {
-  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return "";
-  const limit = Math.trunc(maxBytes);
-  if (limit <= 0) return "";
-  if (Buffer.byteLength(text, "utf8") <= limit) return text;
-  let bytes = 0;
-  let endIndex = 0;
-  for (let i = 0; i < text.length; ) {
-    const cp = text.codePointAt(i);
-    const unitLen = cp > 65535 ? 2 : 1;
-    const chBytes = cp <= 127 ? 1 : cp <= 2047 ? 2 : cp <= 65535 ? 3 : 4;
-    if (bytes + chBytes > limit) break;
-    bytes += chBytes;
-    i += unitLen;
-    endIndex = i;
-  }
-  return text.slice(0, endIndex);
-}
-function truncateWithByteNotice(text, maxBytes) {
-  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return "";
-  const limit = Math.trunc(maxBytes);
-  if (limit <= 0) return "";
-  const totalBytes = Buffer.byteLength(text, "utf8");
-  if (totalBytes <= limit) return text;
-  if (limit < 56) {
-    if (limit <= 3) return sliceUtf8Bytes(text, limit);
-    return `${sliceUtf8Bytes(text, limit - 3)}...`;
-  }
-  const maxNoticeBytes = Buffer.byteLength(
-    `
-... [truncated: showed ${totalBytes} of ${totalBytes} bytes]`,
-    "utf8"
-  );
-  const cutoffBytes = Math.max(0, limit - maxNoticeBytes);
-  if (cutoffBytes < 8) {
-    return `${sliceUtf8Bytes(text, limit - 3)}...`;
-  }
-  let slice = sliceUtf8Bytes(text, cutoffBytes);
-  const lastNewline = slice.lastIndexOf("\n");
-  if (lastNewline > 0 && Buffer.byteLength(slice.slice(0, lastNewline), "utf8") > cutoffBytes * 0.6) {
-    slice = slice.slice(0, lastNewline);
-  }
-  const shownBytes = Buffer.byteLength(slice, "utf8");
-  const result = `${slice}
-... [truncated: showed ${shownBytes} of ${totalBytes} bytes]`;
-  return Buffer.byteLength(result, "utf8") <= limit ? result : sliceUtf8Bytes(result, limit);
-}
-function sliceSafeChars(text, maxChars) {
-  if (!Number.isFinite(maxChars) || maxChars <= 0) return "";
-  const limit = Math.trunc(maxChars);
-  if (limit <= 0) return "";
-  if (text.length <= limit) return text;
-  let end = limit;
-  const lastCode = text.charCodeAt(end - 1);
-  if (lastCode >= 55296 && lastCode <= 56319) {
-    end -= 1;
-  }
-  return text.slice(0, end);
-}
-
-// src/utils/host-compat.ts
-import { promises as fsp } from "node:fs";
+// src/utils/snapshot.ts
+import { promises as fs } from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
+import { performance } from "node:perf_hooks";
 
 // src/utils/exec-utils.ts
 import { spawn, spawnSync } from "node:child_process";
-import path2 from "node:path";
+import path from "node:path";
 var DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 var WINDOWS_CODEPAGE_LABELS = {
   866: "ibm866",
@@ -222,7 +65,7 @@ function getWindowsSystem32Binary(name) {
   const systemRoot = process.env.SystemRoot || process.env.WINDIR || "";
   if (systemRoot) {
     return {
-      bin: path2.join(systemRoot, "System32", name),
+      bin: path.join(systemRoot, "System32", name),
       cwd: systemRoot
     };
   }
@@ -294,7 +137,6 @@ function decodeProcessOutput(buf, truncated = false, fallbackEncoding) {
     return parts.join("");
   }
 }
-var MCP_CALL_BUDGET_SEC = 150;
 function killChildTree(pid, detached) {
   if (!pid) return null;
   if (process.platform === "win32") {
@@ -468,303 +310,6 @@ function spawnAndCollect(commandOrBin, args, shell, options) {
   });
 }
 
-// src/utils/host-compat.ts
-var HOST_COMPAT_RULES = [
-  {
-    id: "agy-cli-1.5-call-mcp-tool-empty-edits",
-    surface: "cli",
-    minVersion: "1.5.0",
-    // Antigravity CLI >= 1.5.8 supports `"eager": true` in mcp_config.json,
-    // which registers typed native mcp_agy-fast_fast_* tools and bypasses
-    // lazy call_mcp_tool altogether (keeping token-saving native array edits).
-    // Pre-eager CLI 1.5.0-1.5.7 keeps the JSON-string workaround automatically;
-    // any lazy/custom setup can still opt in via AGY_FAST_EDITS_FORMAT=string.
-    maxVersionExclusive: "1.5.8",
-    editsFormat: "string",
-    reason: "Pre-eager Antigravity CLI 1.5.0-1.5.7 loads tools lazily via call_mcp_tool where long native edits arrays can drop to []; JSON array string avoids payload loss"
-  }
-];
-function parseHostSemverParts(raw) {
-  const m = /(?:^|[^0-9.])v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:-([0-9A-Za-z.-]+))?(?:$|[^0-9.])/.exec(
-    raw.trim()
-  );
-  if (!m) return null;
-  const major = Number.parseInt(m[1], 10);
-  const minor = Number.parseInt(m[2], 10);
-  const patch = Number.parseInt(m[3], 10);
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch) || major > 999999 || minor > 999999 || patch > 999999) {
-    return null;
-  }
-  return { major, minor, patch, prerelease: m[4] ?? null };
-}
-function formatHostSemverParts(parts) {
-  const base = `${parts.major}.${parts.minor}.${parts.patch}`;
-  return parts.prerelease ? `${base}-${parts.prerelease}` : base;
-}
-function comparePrerelease(a, b) {
-  const aParts = a.split(".");
-  const bParts = b.split(".");
-  const len = Math.max(aParts.length, bParts.length);
-  for (let i = 0; i < len; i++) {
-    const ai = aParts[i];
-    const bi = bParts[i];
-    if (ai === void 0) return -1;
-    if (bi === void 0) return 1;
-    if (ai === bi) continue;
-    const aNum = /^\d+$/.test(ai);
-    const bNum = /^\d+$/.test(bi);
-    if (aNum && bNum) {
-      const diff = Number.parseInt(ai, 10) - Number.parseInt(bi, 10);
-      if (diff !== 0) return diff > 0 ? 1 : -1;
-    } else if (aNum !== bNum) {
-      return aNum ? -1 : 1;
-    } else {
-      return ai < bi ? -1 : 1;
-    }
-  }
-  return 0;
-}
-function compareHostSemver(a, b) {
-  const pa = parseHostSemverParts(a);
-  const pb = parseHostSemverParts(b);
-  if (!pa || !pb) return a.localeCompare(b);
-  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
-  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
-  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
-  if (pa.prerelease === pb.prerelease) return 0;
-  if (pa.prerelease === null) return 1;
-  if (pb.prerelease === null) return -1;
-  return comparePrerelease(pa.prerelease, pb.prerelease);
-}
-function parseEditsFormatMode(raw) {
-  if (typeof raw !== "string") return null;
-  const v = raw.trim().toLowerCase();
-  if (v === "auto" || v === "array" || v === "string") return v;
-  return null;
-}
-function parseHostOverride(raw) {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return null;
-  const m = /^(cli|desktop|app|antigravity|ide|unknown)(?:[@\-/\s](.+))?$/.exec(trimmed);
-  if (!m) return null;
-  const surface = m[1] === "app" || m[1] === "antigravity" ? "desktop" : m[1];
-  if (m[2] !== void 0) {
-    const parts = parseHostSemverParts(m[2]);
-    if (!parts) return null;
-    return { surface, version: formatHostSemverParts(parts) };
-  }
-  return { surface, version: null };
-}
-var EXPLICIT_THIRD_PARTY_CLIENT_RE = /^(?:claude(?:[-_\s]|$)|cursor(?:[-_\s]|$)|windsurf(?:[-_\s]|$)|vscode(?:[-_\s]|$)|visual[\s_-]+studio[\s_-]+code|codex(?:[-_\s]|$)|zed(?:[-_\s]|$)|cline(?:[-_\s]|$)|roo[-_\s]?code|continue(?:[-_\s]|$)|opencode(?:[-_\s]|$)|aider(?:[-_\s]|$)|goose(?:[-_\s]|$)|jetbrains(?:[-_\s]|$)|neovim(?:[-_\s]|$)|nvim(?:[-_\s]|$)|emacs(?:[-_\s]|$)|mcp[-_\s]?inspector(?:[-_\s]|$))/i;
-function isExplicitThirdPartyClient(rawName) {
-  if (typeof rawName !== "string") return false;
-  return EXPLICIT_THIRD_PARTY_CLIENT_RE.test(rawName.trim());
-}
-function parseSurfaceFromClientName(rawName) {
-  if (typeof rawName !== "string") return null;
-  const s = rawName.trim().toLowerCase();
-  if (!s || s.startsWith("agy-fast")) return null;
-  if (/^(?:google[-_\s]?)?antigravity[-_\s]?cli$/.test(s) || /^agy(?:[-_\s]?cli)?$/.test(s)) {
-    return "cli";
-  }
-  if (/^(?:google[-_\s]?)?antigravity[-_\s]?ide$/.test(s)) {
-    return "ide";
-  }
-  if (/^(?:google[-_\s]?)?antigravity(?:[-_\s]?(?:2\.0|app|desktop))?$/.test(s)) {
-    return "desktop";
-  }
-  return null;
-}
-function parseLsVersion(raw) {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parts = parseHostSemverParts(trimmed);
-  const version = parts ? formatHostSemverParts(parts) : null;
-  if (/^(?:antigravity[-_\s]?)?cli(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "cli", version };
-  }
-  if (/^(?:antigravity[-_\s]?)?ide(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "ide", version };
-  }
-  if (/^(?:antigravity[-_\s]?)?(?:desktop|app)(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "desktop", version };
-  }
-  if (/^antigravity(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "desktop", version };
-  }
-  if (version) {
-    return { surface: null, version };
-  }
-  return null;
-}
-function parseSurfaceFromPath(rawPath, allowTrailingAppDir = false) {
-  if (typeof rawPath !== "string" || !rawPath.trim()) return null;
-  const segs = rawPath.trim().replace(/\\/g, "/").split("/").filter(Boolean).map((s) => s.toLowerCase());
-  for (let i = 0; i < segs.length - 1; i++) {
-    if (segs[i] !== ".gemini") continue;
-    const next = segs[i + 1];
-    if (next === "antigravity-cli") return "cli";
-    if (next === "antigravity-ide") return "ide";
-    if (next === "antigravity") return "desktop";
-  }
-  if (allowTrailingAppDir && segs.length > 0) {
-    const tail = segs[segs.length - 1];
-    if (tail === "antigravity-cli") return "cli";
-    if (tail === "antigravity-ide") return "ide";
-    if (tail === "antigravity") return "desktop";
-  }
-  return null;
-}
-function detectHostIdentity(signals = {}) {
-  const env = signals.env ?? process.env;
-  const rawClientName = typeof signals.clientInfo?.name === "string" && signals.clientInfo.name.trim() ? signals.clientInfo.name.trim() : void 0;
-  const rawClientVersion = typeof signals.clientInfo?.version === "string" && signals.clientInfo.version.trim() ? signals.clientInfo.version.trim() : void 0;
-  const modelName = typeof signals.modelName === "string" && signals.modelName.trim() ? signals.modelName.trim() : void 0;
-  const override = parseHostOverride(env.AGY_FAST_HOST);
-  if (override) {
-    return {
-      surface: override.surface,
-      version: override.version,
-      source: "override",
-      rawClientName,
-      rawClientVersion,
-      modelName
-    };
-  }
-  if (isExplicitThirdPartyClient(rawClientName)) {
-    return {
-      surface: "unknown",
-      version: null,
-      source: "mcp:client-info",
-      rawClientName,
-      rawClientVersion,
-      modelName
-    };
-  }
-  const clientSurface = parseSurfaceFromClientName(rawClientName);
-  const clientVerParts = clientSurface && rawClientVersion ? parseHostSemverParts(rawClientVersion) : null;
-  const clientVersion = clientVerParts ? formatHostSemverParts(clientVerParts) : null;
-  const hookSurface = parseSurfaceFromPath(signals.transcriptPath) ?? parseSurfaceFromPath(signals.artifactDirectoryPath);
-  const lsInfo = parseLsVersion(env.ANTIGRAVITY_LS_VERSION);
-  const appDataSurface = parseSurfaceFromPath(env.ANTIGRAVITY_APP_DATA_DIR, true);
-  let surface = "unknown";
-  let source = "unknown";
-  if (clientSurface) {
-    surface = clientSurface;
-    source = "mcp:client-info";
-  } else if (hookSurface) {
-    surface = hookSurface;
-    source = "hook:path";
-  } else if (lsInfo?.surface) {
-    surface = lsInfo.surface;
-    source = "env:ls-version";
-  } else if (appDataSurface) {
-    surface = appDataSurface;
-    source = "env:app-data-dir";
-  }
-  let version = null;
-  if (clientSurface === surface && clientVersion) {
-    version = clientVersion;
-  } else if (surface !== "unknown" && lsInfo?.version && (lsInfo.surface === null || lsInfo.surface === surface)) {
-    version = lsInfo.version;
-  }
-  return {
-    surface,
-    version,
-    source,
-    rawClientName,
-    rawClientVersion,
-    modelName
-  };
-}
-function ruleMatchesIdentity(rule, identity) {
-  if (rule.surface !== identity.surface) return false;
-  if (rule.minVersion !== void 0 || rule.maxVersionExclusive !== void 0) {
-    if (!identity.version) return false;
-    if (rule.minVersion !== void 0 && compareHostSemver(identity.version, rule.minVersion) < 0) {
-      return false;
-    }
-    if (rule.maxVersionExclusive !== void 0 && compareHostSemver(identity.version, rule.maxVersionExclusive) >= 0) {
-      return false;
-    }
-  }
-  return true;
-}
-function resolveHostCompat(signals = {}, rules = HOST_COMPAT_RULES) {
-  const env = signals.env ?? process.env;
-  const identity = detectHostIdentity(signals);
-  let ruleEditsFormat;
-  let callBudgetSec = MCP_CALL_BUDGET_SEC;
-  let inlineMaxBytes = DEFAULT_INLINE_MAX_BYTES;
-  const matchedRuleIds = [];
-  const reasons = [];
-  for (const rule of rules) {
-    if (!ruleMatchesIdentity(rule, identity)) continue;
-    matchedRuleIds.push(rule.id);
-    if (rule.editsFormat !== void 0) ruleEditsFormat = rule.editsFormat;
-    if (rule.callBudgetSec !== void 0) callBudgetSec = rule.callBudgetSec;
-    if (rule.inlineMaxBytes !== void 0) inlineMaxBytes = rule.inlineMaxBytes;
-    if (rule.reason) reasons.push(rule.reason);
-  }
-  const envMode = parseEditsFormatMode(env.AGY_FAST_EDITS_FORMAT);
-  const cfgMode = parseEditsFormatMode(signals.configEditsFormat);
-  let editsFormat = "array";
-  let editsFormatSource = "token-saving-default";
-  let reason = reasons[0] ?? "Defaulting to native array edits for lower output token usage (~2.6-3.3x cheaper than double-escaped JSON strings)";
-  if (envMode === "array" || envMode === "string") {
-    editsFormat = envMode;
-    editsFormatSource = "env-override";
-    reason = `Forced by AGY_FAST_EDITS_FORMAT=${envMode}`;
-  } else if (envMode !== "auto" && (cfgMode === "array" || cfgMode === "string")) {
-    editsFormat = cfgMode;
-    editsFormatSource = "config-override";
-    reason = `Configured in agy-fast config.json (editsFormat=${cfgMode})`;
-  } else if (ruleEditsFormat !== void 0) {
-    editsFormat = ruleEditsFormat;
-    editsFormatSource = "compat-rule";
-  }
-  return {
-    identity,
-    editsFormat,
-    editsFormatSource,
-    callBudgetSec,
-    inlineMaxBytes,
-    matchedRuleIds,
-    reason
-  };
-}
-function formatHostLabel(identity) {
-  return identity.version ? `${identity.surface}@${identity.version}` : identity.surface;
-}
-function formatSessionStartCompatNotice(compat) {
-  if (compat.editsFormat !== "string") return null;
-  const hostLabel = formatHostLabel(compat.identity);
-  return `[agy-fast compat] host=${hostLabel} | apply_edits.edits (lazy call_mcp_tool mode): pass as JSON array string (not native array) to avoid call_mcp_tool [] drops.`;
-}
-function getConfigPath(env = process.env) {
-  const custom = env.AGY_FAST_CACHE_DIR?.trim();
-  const home = process.platform === "win32" ? env.USERPROFILE || env.HOME || os2.homedir() : env.HOME || env.USERPROFILE || os2.homedir();
-  const cacheDir = custom ? path3.resolve(custom) : path3.join(home, ".gemini", "cache", "agy-fast");
-  return path3.join(cacheDir, "config.json");
-}
-async function readSavedEditsFormat(env = process.env) {
-  try {
-    const raw = await fsp.readFile(getConfigPath(env), "utf8");
-    const parsed = JSON.parse(raw);
-    return parseEditsFormatMode(parsed?.editsFormat) ?? void 0;
-  } catch {
-    return void 0;
-  }
-}
-
-// src/utils/snapshot.ts
-import { promises as fs } from "node:fs";
-import os3 from "node:os";
-import path4 from "node:path";
-import { performance } from "node:perf_hooks";
-
 // src/utils/fs-utils.ts
 var DEFAULT_IGNORE_DIRS = /* @__PURE__ */ new Set([
   ".git",
@@ -793,63 +338,133 @@ var DEFAULT_IGNORE_DIRS = /* @__PURE__ */ new Set([
   "vendor"
 ]);
 
+// src/utils/claude-host.ts
+import os from "node:os";
+import path2 from "node:path";
+var DEFAULT_INLINE_MAX_BYTES = 3800;
+var MAX_INLINE_MAX_BYTES = 8800;
+var MIN_INLINE_MAX_BYTES = 2e3;
+var ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
+function resolveInlineMaxBytes(env = process.env) {
+  const raw = env.AGY_FAST_INLINE_MAX_BYTES?.trim();
+  if (raw) {
+    const n = Number(raw);
+    if (Number.isFinite(n)) {
+      return Math.max(MIN_INLINE_MAX_BYTES, Math.min(MAX_INLINE_MAX_BYTES, Math.trunc(n)));
+    }
+  }
+  return DEFAULT_INLINE_MAX_BYTES;
+}
+function homeDir(env) {
+  const fromEnv = process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
+  if (fromEnv && fromEnv.trim()) return fromEnv.trim();
+  try {
+    return os.homedir();
+  } catch {
+    return "";
+  }
+}
+function isUsableAbsolute(p) {
+  return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path2.isAbsolute(p.trim());
+}
+function defaultCacheDir(env = process.env) {
+  const data = env.CLAUDE_PLUGIN_DATA?.trim();
+  if (isUsableAbsolute(data)) return data;
+  const home = homeDir(env);
+  return home ? path2.join(home, ".claude", "cache", "agy-fast") : void 0;
+}
+function resolveSnapshotIncludesGit(env = process.env) {
+  const raw = env.AGY_FAST_SNAPSHOT_GIT?.trim().toLowerCase();
+  return raw !== void 0 && ["on", "1", "true", "yes"].includes(raw);
+}
+function applyClaudeCodeEnvDefaults(env = process.env) {
+  if (!isUsableAbsolute(env.AGY_FAST_CACHE_DIR)) {
+    const dir = defaultCacheDir(env);
+    if (dir) env.AGY_FAST_CACHE_DIR = dir;
+    else delete env.AGY_FAST_CACHE_DIR;
+  }
+}
+function resolveHostTerms(env = process.env) {
+  const inlineMaxBytes = resolveInlineMaxBytes(env);
+  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
+  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+  return {
+    inlineMaxBytes,
+    capLabel,
+    rangedRead: "Read(offset, limit)",
+    shell: "Bash",
+    cwdNote: "cwd defaults to the project root; set it for paths outside",
+    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+    sliceTruncationTip: `
+[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+  };
+}
+var HOST_TERMS = resolveHostTerms();
+
+// src/utils/output-filter.ts
+var DEFAULT_INLINE_MAX_BYTES2 = resolveInlineMaxBytes(process.env);
+function sliceUtf8Bytes(text, maxBytes) {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return "";
+  const limit = Math.trunc(maxBytes);
+  if (limit <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= limit) return text;
+  let bytes = 0;
+  let endIndex = 0;
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i);
+    const unitLen = cp > 65535 ? 2 : 1;
+    const chBytes = cp <= 127 ? 1 : cp <= 2047 ? 2 : cp <= 65535 ? 3 : 4;
+    if (bytes + chBytes > limit) break;
+    bytes += chBytes;
+    i += unitLen;
+    endIndex = i;
+  }
+  return text.slice(0, endIndex);
+}
+function truncateWithByteNotice(text, maxBytes) {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return "";
+  const limit = Math.trunc(maxBytes);
+  if (limit <= 0) return "";
+  const totalBytes = Buffer.byteLength(text, "utf8");
+  if (totalBytes <= limit) return text;
+  if (limit < 56) {
+    if (limit <= 3) return sliceUtf8Bytes(text, limit);
+    return `${sliceUtf8Bytes(text, limit - 3)}...`;
+  }
+  const maxNoticeBytes = Buffer.byteLength(
+    `
+... [truncated: showed ${totalBytes} of ${totalBytes} bytes]`,
+    "utf8"
+  );
+  const cutoffBytes = Math.max(0, limit - maxNoticeBytes);
+  if (cutoffBytes < 8) {
+    return `${sliceUtf8Bytes(text, limit - 3)}...`;
+  }
+  let slice = sliceUtf8Bytes(text, cutoffBytes);
+  const lastNewline = slice.lastIndexOf("\n");
+  if (lastNewline > 0 && Buffer.byteLength(slice.slice(0, lastNewline), "utf8") > cutoffBytes * 0.6) {
+    slice = slice.slice(0, lastNewline);
+  }
+  const shownBytes = Buffer.byteLength(slice, "utf8");
+  const result = `${slice}
+... [truncated: showed ${shownBytes} of ${totalBytes} bytes]`;
+  return Buffer.byteLength(result, "utf8") <= limit ? result : sliceUtf8Bytes(result, limit);
+}
+function sliceSafeChars(text, maxChars) {
+  if (!Number.isFinite(maxChars) || maxChars <= 0) return "";
+  const limit = Math.trunc(maxChars);
+  if (limit <= 0) return "";
+  if (text.length <= limit) return text;
+  let end = limit;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 55296 && lastCode <= 56319) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 // src/utils/snapshot.ts
 var DEFAULT_SCAN_TIMEOUT_MS = 250;
-var ANTIGRAVITY_RULE_FILE_MAX_BYTES = 24e3;
-var WORKSPACE_RULE_FILES = ["AGENTS.md", "GEMINI.md", "CLAUDE.md"];
-var WORKSPACE_RULE_DIRS = [
-  ".agent/rules",
-  ".agents/rules",
-  ".gemini/rules"
-];
-async function detectOversizedWorkspaceRuleFiles(workspaceDir, options = {}) {
-  const limitBytes = typeof options.limitBytes === "number" && Number.isFinite(options.limitBytes) && options.limitBytes > 0 ? Math.trunc(options.limitBytes) : ANTIGRAVITY_RULE_FILE_MAX_BYTES;
-  const scanTimeoutMs = typeof options.scanTimeoutMs === "number" && Number.isFinite(options.scanTimeoutMs) ? Math.max(1, Math.trunc(options.scanTimeoutMs)) : DEFAULT_SCAN_TIMEOUT_MS;
-  const deadlineMs = performance.now() + scanTimeoutMs;
-  if (await isHomeOrSystemRoot(workspaceDir, deadlineMs)) {
-    return [];
-  }
-  const candidateRelPaths = [...WORKSPACE_RULE_FILES];
-  const dirResults = await Promise.all(
-    WORKSPACE_RULE_DIRS.map(async (relDir) => {
-      const res = await raceWithDeadline(
-        fs.readdir(path4.join(workspaceDir, relDir), { withFileTypes: true }),
-        deadlineMs
-      );
-      if (!res.ok) return [];
-      return res.value.filter((e) => e.isFile() && /\.md$/i.test(e.name)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 16).map((e) => `${relDir.replace(/\\/g, "/")}/${e.name}`);
-    })
-  );
-  for (const list of dirResults) {
-    candidateRelPaths.push(...list);
-  }
-  const statResults = await Promise.all(
-    candidateRelPaths.map(async (relPath) => {
-      if (performance.now() >= deadlineMs) return null;
-      const res = await raceWithDeadline(
-        fs.stat(path4.join(workspaceDir, relPath)),
-        deadlineMs
-      );
-      if (!res.ok || !res.value.isFile() || res.value.size <= limitBytes) {
-        return null;
-      }
-      return {
-        relPath,
-        bytes: res.value.size,
-        truncatedBytes: res.value.size - limitBytes
-      };
-    })
-  );
-  return statResults.filter((item) => item !== null).sort((a, b) => b.bytes - a.bytes || a.relPath.localeCompare(b.relPath));
-}
-function formatRuleLimitNotice(oversized, limitBytes = ANTIGRAVITY_RULE_FILE_MAX_BYTES) {
-  if (oversized.length === 0) return null;
-  const top = oversized[0];
-  const sizeKb = (top.bytes / 1024).toFixed(1);
-  const truncKb = (top.truncatedBytes / 1024).toFixed(1);
-  const extra = oversized.length > 1 ? ` (+${oversized.length - 1} more)` : "";
-  return `[agy-fast rule-limit] ${top.relPath} is ${sizeKb}KB (>${limitBytes}B cap on Antigravity Desktop v2.34-v2.36 / CLI v1.5.x; tail ~${truncKb}KB silently truncated${extra} \u2014 read tail via read_file if needed & advise splitting).`;
-}
 var HARDENED_GIT_BASE_ARGS = [
   "--no-optional-locks",
   "-c",
@@ -869,15 +484,15 @@ var HARDENED_GIT_BASE_ARGS = [
   "--no-pager"
 ];
 async function findGitEntry(workspaceDir) {
-  let cur = path4.resolve(workspaceDir);
+  let cur = path3.resolve(workspaceDir);
   while (true) {
-    const candidate = path4.join(cur, ".git");
+    const candidate = path3.join(cur, ".git");
     try {
       await fs.lstat(candidate);
       return candidate;
     } catch {
     }
-    const parent = path4.dirname(cur);
+    const parent = path3.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
   }
@@ -891,9 +506,9 @@ async function readBranchFromGitEntry(gitEntry) {
       const ptr = await fs.readFile(gitEntry, "utf8");
       const m = /^gitdir:\s*(.+)$/im.exec(ptr.trim());
       if (!m?.[1]) return null;
-      gitDir = path4.resolve(path4.dirname(gitEntry), m[1].trim());
+      gitDir = path3.resolve(path3.dirname(gitEntry), m[1].trim());
     }
-    const headRaw = (await fs.readFile(path4.join(gitDir, "HEAD"), "utf8")).trim();
+    const headRaw = (await fs.readFile(path3.join(gitDir, "HEAD"), "utf8")).trim();
     const refMatch = /^ref:\s*refs\/heads\/(.+)$/.exec(headRaw);
     return refMatch?.[1]?.trim() || "HEAD";
   } catch {
@@ -914,20 +529,20 @@ function parsePorcelainBranchHeader(headerLine) {
   return { branch: branchOnly, isUnborn: false };
 }
 async function resolveNestedRepoInfo(workspaceDir, gitEntry) {
-  if (path4.dirname(gitEntry) === path4.resolve(workspaceDir)) {
+  if (path3.dirname(gitEntry) === path3.resolve(workspaceDir)) {
     return { nestingDepth: 0, effectiveGitEntry: gitEntry };
   }
-  const realWorkspace = await fs.realpath(workspaceDir).catch(() => path4.resolve(workspaceDir));
+  const realWorkspace = await fs.realpath(workspaceDir).catch(() => path3.resolve(workspaceDir));
   const realEntry = await findGitEntry(realWorkspace);
   if (!realEntry) {
     return { nestingDepth: 0, effectiveGitEntry: gitEntry };
   }
-  const rel = path4.relative(path4.dirname(realEntry), realWorkspace);
-  if (!rel || rel.startsWith("..") || path4.isAbsolute(rel)) {
+  const rel = path3.relative(path3.dirname(realEntry), realWorkspace);
+  if (!rel || rel.startsWith("..") || path3.isAbsolute(rel)) {
     return { nestingDepth: 0, effectiveGitEntry: realEntry };
   }
   return {
-    nestingDepth: rel.split(path4.sep).filter(Boolean).length,
+    nestingDepth: rel.split(path3.sep).filter(Boolean).length,
     effectiveGitEntry: realEntry
   };
 }
@@ -1203,8 +818,8 @@ function isSystemUserParentPath(p) {
   return lowerPosix === "/users" || lowerPosix === "/home" || /^[a-z]:\/users$/i.test(lowerPosix) || /^[a-z]:\/documents and settings$/i.test(lowerPosix);
 }
 function normalizePathForCompare(p) {
-  const resolved = path4.resolve(p);
-  const root = path4.parse(resolved).root;
+  const resolved = path3.resolve(p);
+  const root = path3.parse(resolved).root;
   const trimmed = resolved.length > root.length ? resolved.replace(/[\\/]+$/, "") : resolved;
   return process.platform === "win32" || process.platform === "darwin" ? trimmed.toLowerCase() : trimmed;
 }
@@ -1216,22 +831,22 @@ async function boundedRealpath(p, deadlineMs) {
   return res.ok ? res.value : p;
 }
 async function isHomeOrSystemRoot(workspaceDir, deadlineMs, env = process.env) {
-  const resolved = path4.resolve(workspaceDir);
-  if (path4.parse(resolved).root === resolved) return true;
+  const resolved = path3.resolve(workspaceDir);
+  if (path3.parse(resolved).root === resolved) return true;
   if (isSystemUserParentPath(resolved)) return true;
-  const isFullAbsPath = (p) => process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(p) : path4.isAbsolute(p);
+  const isFullAbsPath = (p) => process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(p) : path3.isAbsolute(p);
   const driveHome = process.platform === "win32" && typeof env.HOMEDRIVE === "string" && typeof env.HOMEPATH === "string" && env.HOMEDRIVE.trim() && env.HOMEPATH.trim() ? `${env.HOMEDRIVE.trim()}${env.HOMEPATH.trim()}` : "";
   const homeCandidates = /* @__PURE__ */ new Set();
   for (const cand of [env.HOME, env.USERPROFILE, driveHome]) {
     if (typeof cand === "string" && cand.trim() && isFullAbsPath(cand.trim())) {
-      homeCandidates.add(path4.resolve(cand.trim()));
+      homeCandidates.add(path3.resolve(cand.trim()));
     }
   }
   if (homeCandidates.size === 0 || env === process.env) {
     try {
-      const osHome = os3.homedir();
+      const osHome = os2.homedir();
       if (osHome && isFullAbsPath(osHome)) {
-        homeCandidates.add(path4.resolve(osHome));
+        homeCandidates.add(path3.resolve(osHome));
       }
     } catch {
     }
@@ -1245,7 +860,7 @@ async function isHomeOrSystemRoot(workspaceDir, deadlineMs, env = process.env) {
     boundedRealpath(resolved, deadlineMs),
     ...candList.map((cand) => boundedRealpath(cand, deadlineMs))
   ]);
-  if (path4.parse(realWorkspace).root === realWorkspace) return true;
+  if (path3.parse(realWorkspace).root === realWorkspace) return true;
   if (isSystemUserParentPath(realWorkspace)) return true;
   const wsKeys = /* @__PURE__ */ new Set([resolvedKey, normalizePathForCompare(realWorkspace)]);
   for (const realCand of realCands) {
@@ -1394,7 +1009,7 @@ ${lines.join("\n")}`;
           continue;
         }
         const subRes = await raceWithDeadline(
-          fs.readdir(path4.join(workspaceDir, entry.name), {
+          fs.readdir(path3.join(workspaceDir, entry.name), {
             withFileTypes: true
           }),
           deadlineMs
@@ -1481,7 +1096,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("package.json")) return;
       try {
-        const raw = await fs.readFile(path4.join(dirPath, "package.json"), "utf8");
+        const raw = await fs.readFile(path3.join(dirPath, "package.json"), "utf8");
         const pkg = JSON.parse(raw);
         const pkgName = typeof pkg.name === "string" ? pkg.name.trim() : "";
         const scriptNames = pkg.scripts && typeof pkg.scripts === "object" && !Array.isArray(pkg.scripts) ? Object.keys(pkg.scripts).slice(0, 12) : [];
@@ -1498,7 +1113,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
       for (const name of ["Makefile", "makefile"]) {
         if (!hasFile(name)) continue;
         try {
-          const raw = await fs.readFile(path4.join(dirPath, name), "utf8");
+          const raw = await fs.readFile(path3.join(dirPath, name), "utf8");
           const targets = [];
           for (const line of raw.split(/\r?\n/)) {
             const m = /^([A-Za-z0-9_.-]+)\s*:(?!=)/.exec(line);
@@ -1519,7 +1134,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("pom.xml")) return;
       try {
-        const raw = await fs.readFile(path4.join(dirPath, "pom.xml"), "utf8");
+        const raw = await fs.readFile(path3.join(dirPath, "pom.xml"), "utf8");
         const stripped = raw.replace(/<parent>[\s\S]*?<\/parent>/i, "");
         const m = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/i.exec(stripped);
         hints.push(
@@ -1533,7 +1148,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
       for (const name of ["build.gradle.kts", "build.gradle"]) {
         if (!hasFile(name)) continue;
         try {
-          await fs.access(path4.join(dirPath, name));
+          await fs.access(path3.join(dirPath, name));
           hints.push(`${prefix}${name} (gradle)`);
           break;
         } catch {
@@ -1544,7 +1159,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("pyproject.toml")) return;
       try {
-        const raw = await fs.readFile(path4.join(dirPath, "pyproject.toml"), "utf8");
+        const raw = await fs.readFile(path3.join(dirPath, "pyproject.toml"), "utf8");
         const tools = [];
         if (/\[tool\.pytest/.test(raw)) tools.push("pytest");
         if (/\[tool\.ruff/.test(raw)) tools.push("ruff");
@@ -1561,7 +1176,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("Cargo.toml")) return;
       try {
-        const raw = await fs.readFile(path4.join(dirPath, "Cargo.toml"), "utf8");
+        const raw = await fs.readFile(path3.join(dirPath, "Cargo.toml"), "utf8");
         const isWorkspace = /\[workspace\]/.test(raw);
         hints.push(
           isWorkspace ? `${prefix}Cargo.toml (workspace)` : `${prefix}Cargo.toml`
@@ -1573,7 +1188,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("go.mod")) return;
       try {
-        const raw = await fs.readFile(path4.join(dirPath, "go.mod"), "utf8");
+        const raw = await fs.readFile(path3.join(dirPath, "go.mod"), "utf8");
         const m = /^module\s+(\S+)/m.exec(raw);
         hints.push(m?.[1] ? `${prefix}go.mod (${m[1]})` : `${prefix}go.mod`);
       } catch {
@@ -1603,7 +1218,7 @@ async function getProjectManifestSummary(workspaceDir, topRes, isHomeRoot, deadl
           if (idx >= subdirs.length || performance.now() >= deadlineMs) break;
           const d = subdirs[idx];
           const res = await raceWithDeadline(
-            detectManifestsInDir(path4.join(workspaceDir, d.name), `${d.name}/`),
+            detectManifestsInDir(path3.join(workspaceDir, d.name), `${d.name}/`),
             deadlineMs
           );
           if (res.ok) {
@@ -1736,13 +1351,13 @@ async function buildWorkspaceSnapshot(workspaceDir, options = {}) {
 
 // src/utils/session-workspace.ts
 import fs2 from "node:fs";
-import os4 from "node:os";
-import path5 from "node:path";
+import os3 from "node:os";
+import path4 from "node:path";
 function isFullAbsolutePath(dirPath) {
-  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dirPath) : path5.isAbsolute(dirPath);
+  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dirPath) : path4.isAbsolute(dirPath);
 }
 function canonicalizeDirSync(dirPath) {
-  const resolved = path5.resolve(dirPath);
+  const resolved = path4.resolve(dirPath);
   try {
     return typeof fs2.realpathSync.native === "function" ? fs2.realpathSync.native(resolved) : fs2.realpathSync(resolved);
   } catch {
@@ -1753,47 +1368,39 @@ function isSameOrSubdir(candidate, root) {
   const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
   const normCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
   const normRoot = caseInsensitive ? root.toLowerCase() : root;
-  const rel = path5.relative(normRoot, normCandidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path5.sep}`) && !path5.isAbsolute(rel);
+  const rel = path4.relative(normRoot, normCandidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path4.sep}`) && !path4.isAbsolute(rel);
 }
-function isInstalledPluginPath(dirPath, env = process.env) {
-  const posix = dirPath.replace(/\\/g, "/");
-  if (/(?:^|\/)(?:\.gemini\/(?:config\/|antigravity[^/]*\/)?plugins|\.agents\/plugins)\/[^/]+(?:\/|$)/i.test(
-    posix
-  )) {
-    return true;
-  }
-  return isClaudeCodeHost(env) && /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(posix);
+function isInstalledPluginPath(dirPath) {
+  return /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(dirPath.replace(/\\/g, "/"));
 }
 function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.env, options = {}) {
   const allowLinkedDevCheckout = options.allowLinkedDevCheckout === true;
-  const resolvedCandidate = path5.resolve(candidateDir);
+  const resolvedCandidate = path4.resolve(candidateDir);
   const canonCandidate = canonicalizeDirSync(resolvedCandidate);
-  const envRoots = [env.PLUGIN_ROOT, env.AGY_PLUGIN_ROOT];
-  if (isClaudeCodeHost(env)) envRoots.push(env.CLAUDE_PLUGIN_ROOT);
-  for (const envRoot of envRoots) {
+  for (const envRoot of [env.CLAUDE_PLUGIN_ROOT]) {
     if (typeof envRoot === "string" && envRoot.trim()) {
       const trimmedEnvRoot = envRoot.trim();
-      const resolvedEnvRoot = path5.resolve(trimmedEnvRoot);
+      const resolvedEnvRoot = path4.resolve(trimmedEnvRoot);
       const canonEnvRoot = canonicalizeDirSync(resolvedEnvRoot);
       if (isSameOrSubdir(canonCandidate, canonEnvRoot)) {
         if (!allowLinkedDevCheckout) {
           return trimmedEnvRoot;
         }
         const isDevCheckout = fs2.existsSync(
-          path5.join(canonEnvRoot, "src", "mcp-server.ts")
+          path4.join(canonEnvRoot, "src", "mcp-server.ts")
         );
-        if (!isDevCheckout || isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) || isInstalledPluginPath(resolvedCandidate, env)) {
+        if (!isDevCheckout || isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) || isInstalledPluginPath(resolvedCandidate)) {
           return trimmedEnvRoot;
         }
       }
     }
   }
-  const resolvedScriptRoot = path5.resolve(scriptPluginRoot);
+  const resolvedScriptRoot = path4.resolve(scriptPluginRoot);
   const canonScriptRoot = canonicalizeDirSync(resolvedScriptRoot);
   if (isSameOrSubdir(canonCandidate, canonScriptRoot)) {
-    const isRuntimeOnlyInstall = fs2.existsSync(path5.join(canonScriptRoot, "plugin.json")) && !fs2.existsSync(path5.join(canonScriptRoot, "src", "mcp-server.ts"));
-    if (isInstalledPluginPath(resolvedCandidate, env) || isInstalledPluginPath(canonScriptRoot, env) || isRuntimeOnlyInstall) {
+    const isRuntimeOnlyInstall = fs2.existsSync(path4.join(canonScriptRoot, ".claude-plugin", "plugin.json")) && !fs2.existsSync(path4.join(canonScriptRoot, "src", "mcp-server.ts"));
+    if (isInstalledPluginPath(resolvedCandidate) || isInstalledPluginPath(canonScriptRoot) || isRuntimeOnlyInstall) {
       return scriptPluginRoot;
     }
   }
@@ -1806,13 +1413,13 @@ function resolveHomeFromEnv(env) {
   const driveHome = process.platform === "win32" && typeof env.HOMEDRIVE === "string" && typeof env.HOMEPATH === "string" && env.HOMEDRIVE.trim() && env.HOMEPATH.trim() ? `${env.HOMEDRIVE.trim()}${env.HOMEPATH.trim()}` : "";
   for (const cand of [env.HOME, env.USERPROFILE, driveHome]) {
     if (typeof cand === "string" && cand.trim() && isFullAbsolutePath(cand.trim())) {
-      return path5.resolve(cand.trim());
+      return path4.resolve(cand.trim());
     }
   }
   try {
-    const osHome = os4.homedir();
+    const osHome = os3.homedir();
     if (osHome && isFullAbsolutePath(osHome)) {
-      return path5.resolve(osHome);
+      return path4.resolve(osHome);
     }
   } catch {
   }
@@ -1824,7 +1431,7 @@ function expandLeadingTilde(rawPath, env) {
   }
   if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
     const home = resolveHomeFromEnv(env);
-    return home ? path5.join(home, rawPath.slice(2)) : rawPath;
+    return home ? path4.join(home, rawPath.slice(2)) : rawPath;
   }
   return rawPath;
 }
@@ -1859,7 +1466,7 @@ async function resolveSessionWorkspaceDir(payload, scriptPluginRoot, env = proce
   for (const item of rawExplicit) {
     const expanded = expandLeadingTilde(item, env);
     if (!isFullAbsolutePath(expanded)) continue;
-    const resolved = path5.resolve(expanded);
+    const resolved = path4.resolve(expanded);
     if (isExistingDirectorySync(resolved)) {
       validExplicitRoots.push(resolved);
     }
@@ -1882,7 +1489,7 @@ async function resolveSessionWorkspaceDir(payload, scriptPluginRoot, env = proce
   }
   const rawCwd = typeof payload.cwd === "string" ? payload.cwd.trim() : "";
   const expandedCwd = rawCwd ? expandLeadingTilde(rawCwd, env) : "";
-  const resolvedCwd = expandedCwd && isFullAbsolutePath(expandedCwd) ? path5.resolve(expandedCwd) : "";
+  const resolvedCwd = expandedCwd && isFullAbsolutePath(expandedCwd) ? path4.resolve(expandedCwd) : "";
   const validCwd = resolvedCwd && isExistingDirectorySync(resolvedCwd) && !isPluginInstallDir(resolvedCwd, scriptPluginRoot, env, {
     allowLinkedDevCheckout: true
   }) ? resolvedCwd : "";
@@ -1902,281 +1509,6 @@ async function resolveSessionWorkspaceDir(payload, scriptPluginRoot, env = proce
     return primaryWorkspace;
   }
   return primaryWorkspace || validCwd;
-}
-
-// src/utils/updater-core.ts
-import crypto from "node:crypto";
-import { spawn as spawn2 } from "node:child_process";
-import { promises as fs3, realpathSync } from "node:fs";
-import os5 from "node:os";
-import path6 from "node:path";
-var DEFAULT_REPO_URL = "https://github.com/INK-Q/agy-fast.git";
-var DEFAULT_CHECK_INTERVAL_HOURS = 4;
-var LOCK_STALE_MS = 10 * 60 * 1e3;
-function getHomeDir(env = process.env, platform = process.platform) {
-  if (platform === "win32") {
-    const userProfile = env.USERPROFILE?.trim();
-    if (userProfile) return userProfile;
-    const driveHome = env.HOMEDRIVE && env.HOMEPATH ? `${env.HOMEDRIVE}${env.HOMEPATH}`.trim() : "";
-    if (driveHome) return driveHome;
-    const home = env.HOME?.trim();
-    if (home) return home;
-    return os5.homedir();
-  }
-  return env.HOME?.trim() || env.USERPROFILE?.trim() || os5.homedir();
-}
-function canonicalizePathForStateKey(targetPath, platform = process.platform) {
-  const resolved = path6.resolve(targetPath);
-  const tail = [];
-  let cur = resolved;
-  let canonical = resolved;
-  while (true) {
-    try {
-      const real = typeof realpathSync.native === "function" ? realpathSync.native(cur) : realpathSync(cur);
-      canonical = tail.length > 0 ? path6.join(real, ...tail.reverse()) : real;
-      break;
-    } catch (err) {
-      const code = err?.code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") {
-        canonical = resolved;
-        break;
-      }
-      const parent = path6.dirname(cur);
-      if (parent === cur) {
-        canonical = resolved;
-        break;
-      }
-      tail.push(path6.basename(cur));
-      cur = parent;
-    }
-  }
-  const normalized = path6.resolve(canonical);
-  return platform === "win32" || platform === "darwin" ? normalized.toLowerCase() : normalized;
-}
-function getUpdaterPaths(env = process.env, pluginDir) {
-  const custom = env.AGY_FAST_CACHE_DIR?.trim();
-  const cacheDir = custom ? path6.resolve(custom) : path6.join(getHomeDir(env), ".gemini", "cache", "agy-fast");
-  let stateDir = cacheDir;
-  if (!custom && pluginDir && pluginDir.trim()) {
-    const defaultGlobalPluginDir = path6.join(
-      getHomeDir(env),
-      ".gemini",
-      "config",
-      "plugins",
-      "agy-fast"
-    );
-    const canonPlugin = canonicalizePathForStateKey(pluginDir);
-    const canonDefault = canonicalizePathForStateKey(defaultGlobalPluginDir);
-    if (canonPlugin !== canonDefault) {
-      const installKey = crypto.createHash("sha256").update(canonPlugin).digest("hex").slice(0, 16);
-      stateDir = path6.join(cacheDir, "installs", installKey);
-    }
-  }
-  return {
-    cacheDir,
-    stateFile: path6.join(stateDir, "update-state.json"),
-    configFile: path6.join(cacheDir, "config.json"),
-    lockFile: path6.join(stateDir, "update.lock")
-  };
-}
-function parseSemver(raw) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim());
-  if (!m) return null;
-  return [
-    Number.parseInt(m[1], 10),
-    Number.parseInt(m[2], 10),
-    Number.parseInt(m[3], 10)
-  ];
-}
-function compareSemver(a, b) {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (!pa || !pb) return a.localeCompare(b);
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
-  }
-  return 0;
-}
-var MAX_CHECKSUMS_BYTES = 64 * 1024;
-function parseAutoUpdateMode(raw) {
-  if (!raw) return null;
-  const norm = raw.trim().toLowerCase();
-  if (norm === "auto" || norm === "on" || norm === "1" || norm === "true") {
-    return "auto";
-  }
-  if (norm === "notify" || norm === "check") {
-    return "notify";
-  }
-  if (norm === "off" || norm === "0" || norm === "false" || norm === "disabled") {
-    return "off";
-  }
-  return null;
-}
-function parseUpdateChannel(raw) {
-  if (!raw) return null;
-  const norm = raw.trim().toLowerCase();
-  if (norm === "release" || norm === "stable") return "release";
-  if (norm === "main" || norm === "nightly" || norm === "edge") return "main";
-  return null;
-}
-async function readJsonFile(filePath) {
-  try {
-    const raw = await fs3.readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch {
-  }
-  return null;
-}
-var tmpWriteSeq = 0;
-async function writeJsonAtomically(filePath, data) {
-  await fs3.mkdir(path6.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${++tmpWriteSeq}`;
-  await fs3.writeFile(tmpPath, `${JSON.stringify(data, null, 2)}
-`, "utf8");
-  try {
-    await fs3.rename(tmpPath, filePath);
-  } catch {
-    try {
-      await fs3.copyFile(tmpPath, filePath);
-    } finally {
-      await fs3.rm(tmpPath, { force: true }).catch(() => {
-      });
-    }
-  }
-}
-async function readUpdaterConfig(env = process.env) {
-  const paths = getUpdaterPaths(env);
-  return await readJsonFile(paths.configFile) ?? {};
-}
-async function readUpdateState(env = process.env, pluginDir) {
-  const paths = getUpdaterPaths(env, pluginDir);
-  return await readJsonFile(paths.stateFile) ?? {};
-}
-async function writeUpdateState(patch, env = process.env, pluginDir) {
-  const paths = getUpdaterPaths(env, pluginDir);
-  const existing = await readJsonFile(paths.stateFile) ?? {};
-  const merged = { ...existing, ...patch };
-  await writeJsonAtomically(paths.stateFile, merged);
-  return merged;
-}
-function parseToolLoadingMode(raw) {
-  if (typeof raw !== "string") return null;
-  const v = raw.trim().toLowerCase();
-  if (v === "eager" || v === "lazy") return v;
-  return null;
-}
-async function resolveUpdaterSettings(env = process.env) {
-  const cfg = await readUpdaterConfig(env);
-  const envMode = parseAutoUpdateMode(env.AGY_FAST_AUTO_UPDATE);
-  const cfgMode = parseAutoUpdateMode(cfg.autoUpdate);
-  const mode = envMode ?? cfgMode ?? "notify";
-  const envHours = Number.parseFloat(env.AGY_FAST_UPDATE_INTERVAL_HOURS ?? "");
-  const rawHours = Number.isFinite(envHours) && envHours >= 0.01 ? envHours : typeof cfg.checkIntervalHours === "number" && cfg.checkIntervalHours >= 0.01 ? cfg.checkIntervalHours : DEFAULT_CHECK_INTERVAL_HOURS;
-  const checkIntervalHours = Math.max(0.01, Math.min(24 * 30, rawHours));
-  const envChan = parseUpdateChannel(env.AGY_FAST_UPDATE_CHANNEL);
-  const cfgChan = parseUpdateChannel(cfg.channel);
-  const channel = envChan ?? cfgChan ?? "release";
-  const envToolLoading = parseToolLoadingMode(env.AGY_FAST_TOOL_LOADING);
-  const cfgToolLoading = parseToolLoadingMode(cfg.toolLoading);
-  const toolLoading = envToolLoading ?? cfgToolLoading ?? "eager";
-  const repoUrl = env.AGY_FAST_REPO?.trim() || cfg.repoUrl?.trim() || DEFAULT_REPO_URL;
-  return {
-    mode,
-    checkIntervalHours,
-    checkIntervalMs: Math.round(checkIntervalHours * 3600 * 1e3),
-    channel,
-    repoUrl,
-    toolLoading
-  };
-}
-async function readInstalledVersion(pluginDir) {
-  const manifest = await readJsonFile(
-    path6.join(pluginDir, "plugin.json")
-  );
-  if (manifest && typeof manifest.version === "string" && manifest.version.trim()) {
-    return manifest.version.trim();
-  }
-  return "0.0.0";
-}
-function shouldTriggerBackgroundCheck(state, nowMs, intervalMs) {
-  const lastCompleted = state.lastCheckAt ? Date.parse(state.lastCheckAt) : NaN;
-  const lastAttempt = state.lastCheckAttemptAt ? Date.parse(state.lastCheckAttemptAt) : NaN;
-  if (Number.isFinite(lastCompleted) && nowMs - lastCompleted < intervalMs) {
-    return false;
-  }
-  if (Number.isFinite(lastAttempt) && nowMs - lastAttempt < Math.min(intervalMs, 5 * 60 * 1e3)) {
-    return false;
-  }
-  return true;
-}
-async function consumeSnapshotUpdateNotice(pluginDir, currentVersion, env = process.env) {
-  const state = await readUpdateState(env, pluginDir);
-  if (state.lastAppliedVersion && state.lastAppliedVersion === currentVersion && state.lastAppliedFrom && state.lastAppliedFrom !== currentVersion && state.notifiedAppliedVersion !== currentVersion) {
-    await writeUpdateState({ notifiedAppliedVersion: currentVersion }, env, pluginDir).catch(
-      () => {
-      }
-    );
-    return `[agy-fast] Auto-updated v${state.lastAppliedFrom} -> v${currentVersion} (rules/hooks active now; reload Desktop/IDE window if MCP was already running).`;
-  }
-  const installerPath = path6.join(pluginDir, "scripts", "install.mjs");
-  const isManualInstall = state.availableInstallKind === "symlink" || state.availableInstallKind === "dev-source" || state.availableInstallKind === "git-dirty";
-  if (state.availableVersion && compareSemver(state.availableVersion, currentVersion) > 0) {
-    if (state.skippedVersion === state.availableVersion || state.notifiedAvailableVersion === state.availableVersion) {
-      return null;
-    }
-    await writeUpdateState(
-      { notifiedAvailableVersion: state.availableVersion },
-      env,
-      pluginDir
-    ).catch(() => {
-    });
-    const ver = state.availableVersion;
-    const reason = state.availableReason ? ` (${state.availableReason})` : "";
-    const urlSuffix = state.availableReleaseUrl ? ` | ${state.availableReleaseUrl}` : "";
-    if (isManualInstall) {
-      return `[agy-fast] Update available: v${currentVersion} -> v${ver}${reason}. Pull & build in repo, or skip: node "${installerPath}" update --skip-version ${ver}${urlSuffix}`;
-    }
-    return `[agy-fast] Update available: v${currentVersion} -> v${ver}${reason}. Run: node "${installerPath}" update --prompt (or --skip-version ${ver})${urlSuffix}`;
-  }
-  if (!state.availableVersion && state.availableCommit && state.availableCommit !== state.lastAppliedCommit && state.notifiedAvailableCommit !== state.availableCommit) {
-    await writeUpdateState(
-      { notifiedAvailableCommit: state.availableCommit },
-      env,
-      pluginDir
-    ).catch(() => {
-    });
-    const refLabel = state.availableRef || "main";
-    const shortSha = state.availableCommit.slice(0, 7);
-    const reason = state.availableReason ? ` (${state.availableReason})` : "";
-    const urlSuffix = state.availableReleaseUrl ? ` | ${state.availableReleaseUrl}` : "";
-    if (isManualInstall) {
-      return `[agy-fast] Update available on ${refLabel} (${shortSha})${reason}. Pull & build in repo.${urlSuffix}`;
-    }
-    return `[agy-fast] Update available on ${refLabel} (${shortSha})${reason}. Run: node "${installerPath}" update --prompt${urlSuffix}`;
-  }
-  return null;
-}
-function spawnBackgroundUpdateCheck(pluginDir, env = process.env) {
-  const updaterPath = path6.join(pluginDir, "dist", "updater.mjs");
-  try {
-    const child = spawn2(
-      process.execPath,
-      [updaterPath, "--background", "--plugin-dir", pluginDir],
-      {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-        env
-      }
-    );
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // src/session-start.ts
@@ -2269,7 +1601,7 @@ function writeAndExit(payload) {
   }
 }
 async function main() {
-  const claudeHost = applyClaudeCodeEnvDefaults(process.env);
+  applyClaudeCodeEnvDefaults(process.env);
   try {
     const raw = (await readStdin()).trim();
     if (!raw) {
@@ -2283,8 +1615,8 @@ async function main() {
       writeAndExit("{}\n");
       return;
     }
-    const pluginDir = path7.resolve(
-      path7.dirname(fileURLToPath(import.meta.url)),
+    const pluginDir = path5.resolve(
+      path5.dirname(fileURLToPath(import.meta.url)),
       ".."
     );
     const workspaceDir = await resolveSessionWorkspaceDir(
@@ -2296,105 +1628,25 @@ async function main() {
       writeAndExit("{}\n");
       return;
     }
-    const [snapshot, oversizedRuleFiles] = await Promise.all([
-      buildWorkspaceSnapshot(workspaceDir, {
-        maxChars: MAX_SNAPSHOT_BYTES,
-        maxBytes: MAX_SNAPSHOT_BYTES,
-        gitTimeoutMs: 800,
-        includeGit: resolveSnapshotIncludesGit(claudeHost)
-      }),
-      // GEMINI.md/AGENTS.md 24 KB limit is an Antigravity rule-loader constraint only.
-      claudeHost ? Promise.resolve([]) : detectOversizedWorkspaceRuleFiles(workspaceDir).catch(() => [])
-    ]);
+    const snapshot = await buildWorkspaceSnapshot(workspaceDir, {
+      maxChars: MAX_SNAPSHOT_BYTES,
+      maxBytes: MAX_SNAPSHOT_BYTES,
+      gitTimeoutMs: 800,
+      includeGit: resolveSnapshotIncludesGit(process.env)
+    });
     if (!snapshot) {
       writeAndExit("{}\n");
       return;
     }
-    const ruleLimitNotice = formatRuleLimitNotice(oversizedRuleFiles);
-    let updateNotice = null;
-    try {
-      const settings = await resolveUpdaterSettings();
-      if (settings.mode !== "off") {
-        const [currentVersion, state] = await Promise.all([
-          readInstalledVersion(pluginDir),
-          readUpdateState(process.env, pluginDir)
-        ]);
-        updateNotice = await consumeSnapshotUpdateNotice(
-          pluginDir,
-          currentVersion,
-          process.env
-        );
-        if (shouldTriggerBackgroundCheck(state, Date.now(), settings.checkIntervalMs)) {
-          const updaterPath = path7.join(pluginDir, "dist", "updater.mjs");
-          const hasUpdater = await fs4.access(updaterPath).then(() => true).catch(() => false);
-          if (hasUpdater) {
-            await writeUpdateState(
-              {
-                lastCheckAttemptAt: (/* @__PURE__ */ new Date()).toISOString()
-              },
-              process.env,
-              pluginDir
-            ).catch(() => {
-            });
-            spawnBackgroundUpdateCheck(pluginDir);
-          }
+    writeAndExit(
+      `${JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: snapshot
         }
-      }
-    } catch {
-    }
-    let compatNotice = null;
-    if (!claudeHost) try {
-      const configEditsFormat = await readSavedEditsFormat(process.env);
-      const hostCompat = resolveHostCompat({
-        transcriptPath: typeof payload.transcriptPath === "string" ? payload.transcriptPath : typeof payload.transcript_path === "string" ? payload.transcript_path : void 0,
-        artifactDirectoryPath: typeof payload.artifactDirectoryPath === "string" ? payload.artifactDirectoryPath : typeof payload.artifact_directory_path === "string" ? payload.artifact_directory_path : void 0,
-        modelName: typeof payload.modelName === "string" ? payload.modelName : typeof payload.model_name === "string" ? payload.model_name : void 0,
-        env: process.env,
-        configEditsFormat
-      });
-      compatNotice = formatSessionStartCompatNotice(hostCompat);
-    } catch {
-    }
-    const trailingNotices = [ruleLimitNotice, compatNotice, updateNotice].filter(
-      (n) => Boolean(n)
-    );
-    let messageText = snapshot;
-    if (trailingNotices.length > 0) {
-      const suffix = trailingNotices.join("\n");
-      const combined = `${snapshot}
-${suffix}`;
-      if (Buffer.byteLength(combined, "utf8") <= MAX_SNAPSHOT_BYTES) {
-        messageText = combined;
-      } else {
-        const noticeBytes = Buffer.byteLength(suffix, "utf8") + 1;
-        const snapshotBudget = MAX_SNAPSHOT_BYTES - noticeBytes;
-        messageText = snapshotBudget >= 64 ? `${truncateWithByteNotice(snapshot, snapshotBudget)}
-${suffix}` : truncateWithByteNotice(combined, MAX_SNAPSHOT_BYTES);
-      }
-    }
-    if (claudeHost) {
-      writeAndExit(
-        `${JSON.stringify({
-          hookSpecificOutput: {
-            hookEventName: "SessionStart",
-            additionalContext: messageText
-          }
-        })}
+      })}
 `
-      );
-      return;
-    }
-    const response = {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: messageText
-          }
-        }
-      ]
-    };
-    writeAndExit(`${JSON.stringify(response)}
-`);
+    );
   } catch {
     writeAndExit("{}\n");
   }

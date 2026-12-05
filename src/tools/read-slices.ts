@@ -3091,8 +3091,8 @@ function pickTopLevelOmissionFooter(
 ): string | null {
   const candidates = [
     hasOmittedNested
-      ? `\n... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted, plus nested; use batch_search or read_file)`
-      : `\n... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted; use batch_search or read_file)`,
+      ? `\n... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted, plus nested; use batch_search or Read)`
+      : `\n... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted; use batch_search or Read)`,
     `\n... (+${omittedTop} more in L${minStart}-L${maxEnd} omitted)`,
     `\n... (+${omittedTop} L${minStart}-L${maxEnd})`,
   ];
@@ -3253,8 +3253,8 @@ function packOutlineToBudget(
           ? (() => {
               const full =
                 nestedTotalCount > 0
-                  ? `\n... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]!}-L${suffixMaxEnd[k + 1]!} omitted, plus nested; use batch_search or read_file)`
-                  : `\n... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]!}-L${suffixMaxEnd[k + 1]!} omitted; use batch_search or read_file)`;
+                  ? `\n... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]!}-L${suffixMaxEnd[k + 1]!} omitted, plus nested; use batch_search or Read)`
+                  : `\n... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]!}-L${suffixMaxEnd[k + 1]!} omitted; use batch_search or Read)`;
               return full.length <= remChars &&
                 Buffer.byteLength(full, "utf8") <= remBytes
                 ? full

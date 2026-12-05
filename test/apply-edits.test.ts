@@ -669,7 +669,7 @@ describe("apply_edits", () => {
     assert.doesNotMatch(verifyBody, /\[Help 1\]/);
   });
 
-  it("circuit-breaks corrupted call_mcp_tool nested edits (booleans/null) and accepts stringified JSON arrays", async () => {
+  it("circuit-breaks corrupted nested edits (booleans/null) and accepts stringified JSON arrays", async () => {
     const file = path.join(tmpDir, "corrupt-test.ts");
     await fs.writeFile(file, "export const x = 1;\n", "utf8");
 
@@ -737,7 +737,7 @@ describe("apply_edits", () => {
     const file = path.join(tmpDir, "empty-edits.ts");
     await fs.writeFile(file, "export const y = 1;\n", "utf8");
 
-    // agy CLI 1.5.x can deliver a long native edits array as [] (or stringified "[]", "true", "null").
+    // A client can deliver a long native edits array as [] (or stringified "[]", "true", "null").
     for (const emptyPayload of [[], "[]"]) {
       const emptyRes = await runApplyEdits({ cwd: tmpDir, edits: emptyPayload as unknown as never[] });
       assert.equal(emptyRes.isError, true);

@@ -29,7 +29,7 @@ const nodeBin = JSON.stringify(process.execPath);
 const LONE_SURROGATE_RE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const SPILL_FOOTER_RE =
-  /\n\.\.\. \[Full output saved: (.+?) \([^)]+\); inspect with read_file\(StartLine, EndLine\) or batch_search\]$/;
+  /\n\.\.\. \[Full output saved: (.+?) \([^)]+\); inspect with Read\(offset, limit\) or batch_search\]$/;
 
 function extractSpillPath(text: string): string | null {
   const match = SPILL_FOOTER_RE.exec(text);
@@ -54,7 +54,6 @@ async function withIsolatedSpillEnv<T>(
   const savedKeys = new Set([
     "AGY_FAST_CACHE_DIR",
     "AGY_FAST_SPILL",
-    "GEMINI_HOME",
     ...Object.keys(extraEnv),
   ]);
   const prev = new Map<string, string | undefined>();
@@ -63,7 +62,6 @@ async function withIsolatedSpillEnv<T>(
   }
   process.env.AGY_FAST_CACHE_DIR = cacheDir;
   delete process.env.AGY_FAST_SPILL;
-  delete process.env.GEMINI_HOME;
   for (const [key, val] of Object.entries(extraEnv)) {
     if (val === undefined) delete process.env[key];
     else process.env[key] = val;
@@ -397,20 +395,20 @@ describe("spill-on-overflow (Issue #80)", () => {
   it("enforces security & privacy guardrails (private cache dir, kill switch, anti-symlink, POSIX 0o700/0o600, fail-open)", async () => {
     // 1. Private cache dir resolution precedence (NEVER /tmp)
     assert.equal(
-      resolveSpillDir({ AGY_FAST_CACHE_DIR: "/custom/cache", GEMINI_HOME: "/gem", HOME: "/home/u" }, "linux"),
+      resolveSpillDir({ AGY_FAST_CACHE_DIR: "/custom/cache", HOME: "/home/u" }, "linux"),
       path.join(path.resolve("/custom/cache"), "spills"),
     );
     assert.equal(
-      resolveSpillDir({ AGY_FAST_CACHE_DIR: "   ", GEMINI_HOME: "/gem-home", HOME: "/home/u" }, "linux"),
-      path.join(path.resolve("/gem-home"), "cache", "agy-fast", "spills"),
+      resolveSpillDir({ AGY_FAST_CACHE_DIR: "   ", HOME: "/home/u" }, "linux"),
+      path.join(path.resolve("/home/u"), ".claude", "cache", "agy-fast", "spills"),
     );
     assert.equal(
       resolveSpillDir({ HOME: "/home/alice" }, "linux"),
-      path.join(path.resolve("/home/alice"), ".gemini", "cache", "agy-fast", "spills"),
+      path.join(path.resolve("/home/alice"), ".claude", "cache", "agy-fast", "spills"),
     );
     assert.equal(
       resolveSpillDir({ USERPROFILE: "C:\\Users\\Alice" }, "win32"),
-      path.join(path.resolve("C:\\Users\\Alice"), ".gemini", "cache", "agy-fast", "spills"),
+      path.join(path.resolve("C:\\Users\\Alice"), ".claude", "cache", "agy-fast", "spills"),
     );
 
     // 2. Kill switch AGY_FAST_SPILL
@@ -510,30 +508,31 @@ describe("spill-on-overflow (Issue #80)", () => {
         null,
       );
 
-      // GEMINI_HOME precedence when AGY_FAST_CACHE_DIR is unset
-      const customGemHome = path.join(rootDir, "gem-home");
-      await fsp.mkdir(customGemHome, { recursive: true });
-      const gemWritten = writeSpillFile({
+      // ~/.claude/cache/agy-fast fallback when AGY_FAST_CACHE_DIR is unset
+      const customHome = path.join(rootDir, "home-fallback");
+      await fsp.mkdir(customHome, { recursive: true });
+      const homeWritten = writeSpillFile({
         tool: "batch_search",
-        rawContent: "gemini home spill\n",
-        env: { GEMINI_HOME: customGemHome },
+        rawContent: "home fallback spill\n",
+        env: { HOME: customHome, USERPROFILE: customHome },
       });
-      assert.ok(gemWritten);
+      assert.ok(homeWritten);
       assert.equal(
-        path.dirname(gemWritten.filePath),
-        path.join(customGemHome, "cache", "agy-fast", "spills"),
+        path.dirname(homeWritten.filePath),
+        path.join(customHome, ".claude", "cache", "agy-fast", "spills"),
       );
 
-      // Symlink planted at GEMINI_HOME itself -> refuses & fails open without touching victimDir
+      // Symlink planted at ~/.claude/cache -> refuses & fails open without touching victimDir
       if (symlinkSupported) {
-        const symGemHome = path.join(rootDir, "sym-gem-home");
-        await fsp.symlink(victimDir, symGemHome, process.platform === "win32" ? "junction" : "dir");
-        const blockedGemHome = writeSpillFile({
+        const symHome = path.join(rootDir, "sym-home");
+        await fsp.mkdir(path.join(symHome, ".claude"), { recursive: true });
+        await fsp.symlink(victimDir, path.join(symHome, ".claude", "cache"), process.platform === "win32" ? "junction" : "dir");
+        const blockedHome = writeSpillFile({
           tool: "batch_search",
-          rawContent: "must not reach victim via GEMINI_HOME symlink",
-          env: { GEMINI_HOME: symGemHome },
+          rawContent: "must not reach victim via a ~/.claude/cache symlink",
+          env: { HOME: symHome, USERPROFILE: symHome },
         });
-        assert.equal(blockedGemHome, null);
+        assert.equal(blockedHome, null);
         assert.deepEqual(await fsp.readdir(victimDir), []);
       }
 
@@ -685,7 +684,7 @@ describe("spill-on-overflow (Issue #80)", () => {
       assert.equal(fs.existsSync(path.join(cacheDir, "spills")), false);
 
       // Run bundled dist/session-start.mjs directly and assert it never creates a spills dir or writes spill files
-      const sessionStartEntry = path.resolve("dist", "session-start.mjs");
+      const sessionStartEntry = path.resolve("claude-plugin", "dist", "session-start.mjs");
       const projDir = path.join(rootDir, "proj");
       await fsp.mkdir(projDir, { recursive: true });
       await fsp.writeFile(path.join(projDir, "package.json"), JSON.stringify({ name: "demo", version: "1.0.0" }), "utf8");

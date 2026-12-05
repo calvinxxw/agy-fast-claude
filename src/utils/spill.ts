@@ -93,19 +93,10 @@ function resolveSpillPaths(
     return { cacheDir, spillDir, strictDirs: [cacheDir, spillDir] };
   }
 
-  const geminiHome = getEnvValue(env, "GEMINI_HOME", platform)?.trim();
-  if (geminiHome) {
-    if (hasUnsafeControlChars(geminiHome)) return null;
-    const base = path.resolve(geminiHome);
-    const cacheParent = path.join(base, "cache");
-    const cacheDir = path.join(cacheParent, "agy-fast");
-    const spillDir = path.join(cacheDir, "spills");
-    return { cacheDir, spillDir, strictDirs: [base, cacheParent, cacheDir, spillDir] };
-  }
-
+  // Entry points set AGY_FAST_CACHE_DIR (CLAUDE_PLUGIN_DATA); this is the fallback.
   const home = getPrivateHomeDir(env, platform);
   if (!home || hasUnsafeControlChars(home)) return null;
-  const base = path.join(path.resolve(home), ".gemini");
+  const base = path.join(path.resolve(home), ".claude");
   const cacheParent = path.join(base, "cache");
   const cacheDir = path.join(cacheParent, "agy-fast");
   const spillDir = path.join(cacheDir, "spills");
@@ -218,7 +209,7 @@ function ensureSafeSpillDir(
           return null;
         }
       } else {
-        // Ancestor outside our cache sub-tree (e.g. ~/.gemini or temp root) must resolve to a directory.
+        // Ancestor outside our cache sub-tree (e.g. ~/.claude or temp root) must resolve to a directory.
         const resolvedStat = fs.statSync(cur);
         if (!resolvedStat.isDirectory()) return null;
       }

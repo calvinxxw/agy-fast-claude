@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isHomeOrSystemRoot } from "./snapshot.js";
-import { isClaudeCodeHost } from "./claude-host.js";
 
 export interface SessionWorkspacePayload {
   cwd?: unknown;
@@ -41,20 +40,9 @@ export function isSameOrSubdir(candidate: string, root: string): boolean {
   );
 }
 
-export function isInstalledPluginPath(
-  dirPath: string,
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  const posix = dirPath.replace(/\\/g, "/");
-  if (
-    /(?:^|\/)(?:\.gemini\/(?:config\/|antigravity[^/]*\/)?plugins|\.agents\/plugins)\/[^/]+(?:\/|$)/i.test(
-      posix,
-    )
-  ) {
-    return true;
-  }
-  // Claude Code plugin cache: only consulted under Claude Code, so Antigravity is unaffected.
-  return isClaudeCodeHost(env) && /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(posix);
+/** Whether `dirPath` lies inside Claude Code's plugin directory (`~/.claude/plugins/...`). */
+export function isInstalledPluginPath(dirPath: string): boolean {
+  return /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(dirPath.replace(/\\/g, "/"));
 }
 
 export interface DetectPluginInstallOptions {
@@ -63,11 +51,11 @@ export interface DetectPluginInstallOptions {
 
 /**
  * Returns the matched installed plugin root when `candidateDir` resolves inside
- * this plugin's installed runtime directory (`PLUGIN_ROOT`, `AGY_PLUGIN_ROOT`,
- * or a non-source-repo `scriptPluginRoot`), or `null` otherwise.
+ * this plugin's installed runtime directory (`CLAUDE_PLUGIN_ROOT` or a non-source-repo
+ * `scriptPluginRoot`), or `null` otherwise.
  *
  * By default (`allowLinkedDevCheckout = false`), any `candidateDir` resolving inside
- * `PLUGIN_ROOT` / `AGY_PLUGIN_ROOT` is treated strictly as the plugin install dir so
+ * `CLAUDE_PLUGIN_ROOT` is treated strictly as the plugin install dir so
  * `mcp-server` never writes into a `--link` checkout when POSIX `process.cwd()` resolves
  * the symlink to `<dev-repo>`. Read-only `SessionStart` (`resolveSessionWorkspaceDir`,
  * where `payload.cwd` carries the host's logical path) opts into
@@ -83,9 +71,7 @@ export function detectPluginInstallDir(
   const resolvedCandidate = path.resolve(candidateDir);
   const canonCandidate = canonicalizeDirSync(resolvedCandidate);
 
-  const envRoots = [env.PLUGIN_ROOT, env.AGY_PLUGIN_ROOT];
-  if (isClaudeCodeHost(env)) envRoots.push(env.CLAUDE_PLUGIN_ROOT);
-  for (const envRoot of envRoots) {
+  for (const envRoot of [env.CLAUDE_PLUGIN_ROOT]) {
     if (typeof envRoot === "string" && envRoot.trim()) {
       const trimmedEnvRoot = envRoot.trim();
       const resolvedEnvRoot = path.resolve(trimmedEnvRoot);
@@ -100,7 +86,7 @@ export function detectPluginInstallDir(
         if (
           !isDevCheckout ||
           isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) ||
-          isInstalledPluginPath(resolvedCandidate, env)
+          isInstalledPluginPath(resolvedCandidate)
         ) {
           return trimmedEnvRoot;
         }
@@ -112,11 +98,11 @@ export function detectPluginInstallDir(
   const canonScriptRoot = canonicalizeDirSync(resolvedScriptRoot);
   if (isSameOrSubdir(canonCandidate, canonScriptRoot)) {
     const isRuntimeOnlyInstall =
-      fs.existsSync(path.join(canonScriptRoot, "plugin.json")) &&
+      fs.existsSync(path.join(canonScriptRoot, ".claude-plugin", "plugin.json")) &&
       !fs.existsSync(path.join(canonScriptRoot, "src", "mcp-server.ts"));
     if (
-      isInstalledPluginPath(resolvedCandidate, env) ||
-      isInstalledPluginPath(canonScriptRoot, env) ||
+      isInstalledPluginPath(resolvedCandidate) ||
+      isInstalledPluginPath(canonScriptRoot) ||
       isRuntimeOnlyInstall
     ) {
       return scriptPluginRoot;
@@ -202,10 +188,9 @@ function collectExplicitWorkspaceCandidates(payload: SessionWorkspacePayload): s
  * Resolves the target workspace directory for `SessionStart`:
  * - Validates explicit `workspacePaths` / `workspaceRoots` entries (expanding `~`,
  *   rejecting relative or non-existent/non-directory entries, and preferring non-home
- *   roots when multiple roots are listed while still allowing a single `[targetDir]`
- *   smoke check from `scripts/install.mjs doctor`).
+ *   roots when multiple roots are listed while still allowing a single `[targetDir]`).
  * - Rejects `agy-fast`'s own installed plugin directory in `payload.cwd` (while
- *   preserving `<dev-repo>` dogfooding under `install.mjs install --link`).
+ *   preserving `<dev-repo>` dogfooding through a linked plugin dir).
  * - Prefers valid explicit workspace roots over an unrelated or `$HOME` `cwd`, while
  *   keeping `cwd` when it points to a subpackage inside a non-home workspace root.
  */

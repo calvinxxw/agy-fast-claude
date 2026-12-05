@@ -7,6 +7,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+Claude Code only. Entries below 0.3.8 describe the Antigravity plugin this project started from.
+
+### Removed
+
+- **Antigravity host support**: the root Antigravity plugin (`plugin.json`, `mcp_config.json`, `hooks.json`, `rules/AGENTS.md`), the installer and CLI (`scripts/install.mjs`, `install.sh`, `install.ps1`), the self-updater (`src/updater.ts`, `src/utils/updater-core.ts`), host detection and the `apply_edits` string-schema compat mode (`src/utils/host-compat.ts`, `AGY_FAST_EDITS_FORMAT`, `AGY_FAST_HOST_AGENT`, `--host`), the Antigravity transcript benchmark (`src/benchmark*.ts`), the rule-file size notice, the `.gemini` / `GEMINI_HOME` cache fallback, the root `dist/` bundles, the release workflow, Dockerfile, Glama listing, Antigravity analysis docs and the Japanese, Traditional Chinese and Simplified Chinese READMEs.
+- `AGY_FAST_AUTO_UPDATE` and the `.mcp.json` env block; the SessionStart hook no longer takes `--host`.
+
+### Changed
+
+- Claude Code behaviour is the only behaviour: 3,800 B inline ceiling, `apply_edits` and `run_checks` always loaded, server instructions always sent, SessionStart output always `hookSpecificOutput.additionalContext`, git section off by default.
+- Cache fallback is `~/.claude/cache/agy-fast` when neither `AGY_FAST_CACHE_DIR` nor `CLAUDE_PLUGIN_DATA` is set.
+- Runtime messages name `Read` instead of `read_file` and no longer mention `call_mcp_tool`.
+- Server instructions and the skill say that `run_checks` runs commands under `cmd.exe` on Windows.
+- `npm run build` (`scripts/build.mjs`) builds only `claude-plugin/dist` and stamps the manifest versions; CI checks those files are committed up to date.
+
 ## [0.3.9] - 2026-12-05
 
 ### Fixed

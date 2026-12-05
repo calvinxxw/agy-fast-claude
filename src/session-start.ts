@@ -1,27 +1,7 @@
-import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { truncateWithByteNotice } from "./utils/output-filter.js";
-import {
-  formatSessionStartCompatNotice,
-  readSavedEditsFormat,
-  resolveHostCompat,
-} from "./utils/host-compat.js";
-import {
-  buildWorkspaceSnapshot,
-  detectOversizedWorkspaceRuleFiles,
-  formatRuleLimitNotice,
-} from "./utils/snapshot.js";
+import { buildWorkspaceSnapshot } from "./utils/snapshot.js";
 import { resolveSessionWorkspaceDir } from "./utils/session-workspace.js";
-import {
-  consumeSnapshotUpdateNotice,
-  readInstalledVersion,
-  readUpdateState,
-  resolveUpdaterSettings,
-  shouldTriggerBackgroundCheck,
-  spawnBackgroundUpdateCheck,
-  writeUpdateState,
-} from "./utils/updater-core.js";
 import { applyClaudeCodeEnvDefaults, resolveSnapshotIncludesGit } from "./utils/claude-host.js";
 
 interface SessionStartPayload {
@@ -147,8 +127,7 @@ function writeAndExit(payload: string): void {
 }
 
 async function main(): Promise<void> {
-  // Claude Code plugin: CLAUDE_PLUGIN_ROOT/DATA instead of PLUGIN_ROOT/GEMINI_HOME, updater off.
-  const claudeHost = applyClaudeCodeEnvDefaults(process.env);
+  applyClaudeCodeEnvDefaults(process.env);
   try {
     const raw = (await readStdin()).trim();
     if (!raw) {
@@ -179,135 +158,27 @@ async function main(): Promise<void> {
       return;
     }
 
-    const [snapshot, oversizedRuleFiles] = await Promise.all([
-      buildWorkspaceSnapshot(workspaceDir, {
-        maxChars: MAX_SNAPSHOT_BYTES,
-        maxBytes: MAX_SNAPSHOT_BYTES,
-        gitTimeoutMs: 800,
-        includeGit: resolveSnapshotIncludesGit(claudeHost),
-      }),
-      // GEMINI.md/AGENTS.md 24 KB limit is an Antigravity rule-loader constraint only.
-      claudeHost
-        ? Promise.resolve([])
-        : detectOversizedWorkspaceRuleFiles(workspaceDir).catch(() => []),
-    ]);
+    const snapshot = await buildWorkspaceSnapshot(workspaceDir, {
+      maxChars: MAX_SNAPSHOT_BYTES,
+      maxBytes: MAX_SNAPSHOT_BYTES,
+      gitTimeoutMs: 800,
+      includeGit: resolveSnapshotIncludesGit(process.env),
+    });
 
     if (!snapshot) {
       writeAndExit("{}\n");
       return;
     }
 
-    const ruleLimitNotice = formatRuleLimitNotice(oversizedRuleFiles);
-
-    let updateNotice: string | null = null;
-    try {
-      const settings = await resolveUpdaterSettings();
-      if (settings.mode !== "off") {
-        const [currentVersion, state] = await Promise.all([
-          readInstalledVersion(pluginDir),
-          readUpdateState(process.env, pluginDir),
-        ]);
-        updateNotice = await consumeSnapshotUpdateNotice(
-          pluginDir,
-          currentVersion,
-          process.env,
-        );
-        if (shouldTriggerBackgroundCheck(state, Date.now(), settings.checkIntervalMs)) {
-          const updaterPath = path.join(pluginDir, "dist", "updater.mjs");
-          const hasUpdater = await fs
-            .access(updaterPath)
-            .then(() => true)
-            .catch(() => false);
-          if (hasUpdater) {
-            await writeUpdateState(
-              {
-                lastCheckAttemptAt: new Date().toISOString(),
-              },
-              process.env,
-              pluginDir,
-            ).catch(() => {});
-            spawnBackgroundUpdateCheck(pluginDir);
-          }
-        }
-      }
-    } catch {
-      // Never block or break SessionStart on updater errors
-    }
-
-    let compatNotice: string | null = null;
-    // apply_edits string/array compat targets Antigravity model/host quirks; Claude Code
-    // sends structured arguments, so the notice would only add noise there.
-    if (!claudeHost) try {
-      const configEditsFormat = await readSavedEditsFormat(process.env);
-      const hostCompat = resolveHostCompat({
-        transcriptPath:
-          typeof payload.transcriptPath === "string"
-            ? payload.transcriptPath
-            : typeof payload.transcript_path === "string"
-              ? payload.transcript_path
-              : undefined,
-        artifactDirectoryPath:
-          typeof payload.artifactDirectoryPath === "string"
-            ? payload.artifactDirectoryPath
-            : typeof payload.artifact_directory_path === "string"
-              ? payload.artifact_directory_path
-              : undefined,
-        modelName:
-          typeof payload.modelName === "string"
-            ? payload.modelName
-            : typeof payload.model_name === "string"
-              ? payload.model_name
-              : undefined,
-        env: process.env,
-        configEditsFormat,
-      });
-      compatNotice = formatSessionStartCompatNotice(hostCompat);
-    } catch {
-      // Never block SessionStart on host-compat inspection
-    }
-
-    const trailingNotices = [ruleLimitNotice, compatNotice, updateNotice].filter(
-      (n): n is string => Boolean(n),
-    );
-    let messageText = snapshot;
-    if (trailingNotices.length > 0) {
-      const suffix = trailingNotices.join("\n");
-      const combined = `${snapshot}\n${suffix}`;
-      if (Buffer.byteLength(combined, "utf8") <= MAX_SNAPSHOT_BYTES) {
-        messageText = combined;
-      } else {
-        const noticeBytes = Buffer.byteLength(suffix, "utf8") + 1;
-        const snapshotBudget = MAX_SNAPSHOT_BYTES - noticeBytes;
-        messageText =
-          snapshotBudget >= 64
-            ? `${truncateWithByteNotice(snapshot, snapshotBudget)}\n${suffix}`
-            : truncateWithByteNotice(combined, MAX_SNAPSHOT_BYTES);
-      }
-    }
-
-    if (claudeHost) {
-      writeAndExit(
-        `${JSON.stringify({
-          hookSpecificOutput: {
-            hookEventName: "SessionStart",
-            additionalContext: messageText,
-          },
-        })}
-`,
-      );
-      return;
-    }
-
-    const response = {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: messageText,
-          },
+    writeAndExit(
+      `${JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: snapshot,
         },
-      ],
-    };
-    writeAndExit(`${JSON.stringify(response)}\n`);
+      })}
+`,
+    );
   } catch {
     // Always fail open so session startup is never blocked
     writeAndExit("{}\n");

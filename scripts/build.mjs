@@ -1,40 +1,29 @@
+// Builds the Claude Code plugin in claude-plugin/: bundles the two runtime entrypoints into
+// claude-plugin/dist and stamps package.json's version into the plugin and marketplace manifests.
+// Usage: node scripts/build.mjs
 import { build } from "esbuild";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, "..");
-const distDir = path.join(rootDir, "dist");
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const pluginDir = path.join(rootDir, "claude-plugin");
+const distDir = path.join(pluginDir, "dist");
 
 const entrypoints = [
   {
     in: path.join(rootDir, "src", "mcp-server.ts"),
     out: path.join(distDir, "mcp-server.mjs"),
-    banner: "#!/usr/bin/env node\n// agy-fast MCP Stdio Server (bundled zero-dependency ESM)\n",
-    executable: true,
+    banner: "#!/usr/bin/env node\n// agy-fast MCP Stdio Server for Claude Code (bundled zero-dependency ESM)\n",
   },
   {
     in: path.join(rootDir, "src", "session-start.ts"),
     out: path.join(distDir, "session-start.mjs"),
     banner: "// agy-fast SessionStart Hook (bundled zero-dependency ESM)\n",
   },
-  {
-    in: path.join(rootDir, "src", "benchmark.ts"),
-    out: path.join(distDir, "benchmark.mjs"),
-    banner: "#!/usr/bin/env node\n// agy-fast Offline Transcript Benchmark CLI\n",
-    executable: true,
-  },
-  {
-    in: path.join(rootDir, "src", "updater.ts"),
-    out: path.join(distDir, "updater.mjs"),
-    banner: "#!/usr/bin/env node\n// agy-fast Background & CLI Auto-Updater (zero-dependency ESM)\n",
-    executable: true,
-  },
 ];
 
 await fs.mkdir(distDir, { recursive: true });
-
 for (const entry of entrypoints) {
   await build({
     entryPoints: [entry.in],
@@ -48,10 +37,22 @@ for (const entry of entrypoints) {
     legalComments: "none",
     banner: { js: entry.banner },
   });
-  if (entry.executable && process.platform !== "win32") {
-    await fs.chmod(entry.out, 0o755);
-  }
   const stat = await fs.stat(entry.out);
-  const rel = path.relative(rootDir, entry.out);
-  console.log(`Built ${rel} (${(stat.size / 1024).toFixed(1)} KB)`);
+  console.log(`Built ${path.relative(rootDir, entry.out)} (${(stat.size / 1024).toFixed(1)} KB)`);
+}
+
+// Keep the manifest versions in step with package.json.
+const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+for (const rel of [
+  path.join("claude-plugin", ".claude-plugin", "plugin.json"),
+  path.join(".claude-plugin", "marketplace.json"),
+]) {
+  const file = path.join(rootDir, rel);
+  const json = JSON.parse(await fs.readFile(file, "utf8"));
+  if (Array.isArray(json.plugins)) {
+    for (const p of json.plugins) if (p.name === "agy-fast") p.version = pkg.version;
+  } else {
+    json.version = pkg.version;
+  }
+  await fs.writeFile(file, `${JSON.stringify(json, null, 2)}\n`, "utf8");
 }

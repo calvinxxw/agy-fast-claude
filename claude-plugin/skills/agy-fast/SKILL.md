@@ -52,14 +52,14 @@ node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli edit --best-effort --
 - `apply_edits`: `{ cwd?, edits: [{ path, hunks?: [{ target, replacement, startLine?, endLine?, replaceAll? }], create?: string, overwrite?: boolean }], dryRun?, bestEffort?, diff?, verify?: string, verifyTimeoutSec?, maxVerifyChars? }` (1–50 files; `create` XOR `hunks`; an entry in the built-in Edit shape `{ file_path|path, old_string, new_string, replace_all? }` counts as one hunk)
 - `quick_outline`: `{ cwd?, paths: string[], maxChars? }` (max 40)
 - `read_slices`: `{ cwd?, outlines?: string[], slices?: [{ path, ranges: [[start, end], ...] }], lineRanges?: ["path:s-e,s2-e2"], maxChars? }`
-- `run_checks`: `{ cwd?, commands: [{ name?, command, cwd?, timeoutSec? }], concurrency?: 1..8, timeoutSec?, outputMode?: "compact"|"full", maxChars? }` (1–12)
+- `run_checks`: `{ cwd?, commands: [{ name?, command, cwd?, timeoutSec? }], concurrency?: 1..8, timeoutSec?, outputMode?: "compact"|"full", maxChars? }` (1–12; on Windows each command runs under cmd.exe, not Git Bash, so write `npm test`-style commands without bash syntax)
 
 ## Settings (environment)
 
-| Variable | Default under Claude Code | Effect |
+| Variable | Default | Effect |
 | :--- | :--- | :--- |
 | `AGY_FAST_INLINE_MAX_BYTES` | `3800` | Inline result ceiling (2000–8800). Raise only without context-mode. |
 | `AGY_FAST_CACHE_DIR` | `$CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast` | Spill files and config |
-| `AGY_FAST_AUTO_UPDATE` | `off` | Updates come from `/plugin update`, never the self-updater |
 | `AGY_FAST_TOOLS` | all | Comma list to register only some tools |
+| `AGY_FAST_ALWAYS_LOAD` | `apply_edits,run_checks` | Tools Claude Code keeps loaded instead of deferring; comma list or `off` |
 | `AGY_FAST_SNAPSHOT_GIT` | `off` | `on` adds git branch/status/commits to the SessionStart snapshot (Claude Code already injects its own gitStatus) |

@@ -66,12 +66,7 @@ export function normalizeTerminalOutput(raw: string): string {
 }
 
 /**
- * Antigravity spills call_mcp_tool responses over ~10 KB UTF-8 to disk
- * (`The output was large and was saved to: ...`), forcing an extra LLM turn
- * to read_file(output.txt). Keeping default tool responses <= 8,800 UTF-8 bytes
- * guarantees inline delivery with headroom for timestamp/JSON wrappers.
- *
- * Under Claude Code the ceiling drops to 3,800 bytes so context-mode's PostToolUse
+ * Inline response ceiling (3,800 UTF-8 bytes by default) so context-mode's PostToolUse
  * hook (which re-chunks any `mcp__.*` result over 4,096 bytes) never truncates an
  * already-budgeted agy-fast response a second time. Override: AGY_FAST_INLINE_MAX_BYTES.
  */

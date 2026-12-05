@@ -2,15 +2,15 @@
 /**
  * agy-fast Multi-Scenario Stress & Performance Benchmark Suite
  *
- * Exercises the compiled production artifacts (`dist/mcp-server.mjs` and
- * `dist/session-start.mjs`) over real JSON-RPC stdio across 7 heavy scenarios:
+ * Exercises the compiled production artifacts (`claude-plugin/dist/mcp-server.mjs` and
+ * `claude-plugin/dist/session-start.mjs`) over real JSON-RPC stdio across 7 heavy scenarios:
  *   1. Large multi-language monorepo (2,500+ files + git + node_modules noise)
  *      `batch_search` with ripgrep AND with Node.js fallback (no rg in PATH).
  *   2. Massive files (5,000 lines x 5 languages) + 40-file dense `read_slices`
  *      + ReDoS / pathological input + CJK UTF-8 / emoji boundary integrity.
  *   3. 50-file full-capacity `apply_edits` atomic writes, `$&`/`$$` safety,
  *      atomic rollback verification, 50-file `bestEffort` partial commits,
- *      2 MB noisy `verify` filtering, and corrupted `call_mcp_tool` args matrix.
+ *      2 MB noisy `verify` filtering, and corrupted nested-args matrix.
  *   4. 12-way concurrent `run_checks` speedup, 5 MB ANSI + CR log flood,
  *      and timeout process-tree cleanup (verifying grandchild PIDs are killed).
  *   5. `SessionStart` hook cold/warm P50/P95/Max latency on a dirty 2,500-file
@@ -34,8 +34,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
-const MCP_SERVER = path.join(REPO_ROOT, "dist", "mcp-server.mjs");
-const SESSION_START = path.join(REPO_ROOT, "dist", "session-start.mjs");
+const MCP_SERVER = path.join(REPO_ROOT, "claude-plugin", "dist", "mcp-server.mjs");
+const SESSION_START = path.join(REPO_ROOT, "claude-plugin", "dist", "session-start.mjs");
 const INLINE_MAX_BYTES = 8_800;
 
 const argvList = process.argv.slice(2);
@@ -633,7 +633,7 @@ async function runScenario2ReadSlices(client, workDir) {
   });
   assert.equal(slice30Res.isError, false);
   const slice30Bytes = assertInlineSafe(slice30Res.text, "S2-slice30");
-  assert.match(slice30Res.text, /use parallel read_file/);
+  assert.match(slice30Res.text, /parallel Read\(offset, limit\)/);
 
   const badOut = await client.callTool("read_slices", {
     cwd: dir,
@@ -760,7 +760,7 @@ async function runScenario3ApplyEdits(client, workDir) {
   assert.match(beRes.text, /Partial edit applied \(40\/50 file\(s\) written; 10 file\(s\) failed/);
   assert.ok((await fs.readFile(path.join(dir, "file_39.ts"), "utf8")).includes("best_effort_39"));
 
-  // 3d. Corrupted call_mcp_tool payload matrix
+  // 3d. Corrupted nested-args payload matrix
   const corruptMatrix = [
     { label: "[true]", edits: [true] },
     { label: "[false,true]", edits: [false, true] },
@@ -919,7 +919,7 @@ async function runScenario5SessionStart(monoDir) {
     const out = execFileSync(process.execPath, [SESSION_START], {
       input: JSON.stringify({ cwd: monoDir, hookEventName: "SessionStart" }),
       encoding: "utf8",
-      env: { ...process.env, AGY_FAST_AUTO_UPDATE: "off" },
+      env: { ...process.env, AGY_FAST_SNAPSHOT_GIT: "on" },
       timeout: 5000,
     });
     const ms = +(performance.now() - t0).toFixed(2);
@@ -1388,7 +1388,7 @@ async function runScenario12RealRepo(client, repoPath) {
   const ssOut = execFileSync(process.execPath, [SESSION_START], {
     input: JSON.stringify({ cwd: abs, hookEventName: "SessionStart" }),
     encoding: "utf8",
-    env: { ...process.env, AGY_FAST_AUTO_UPDATE: "off" },
+    env: { ...process.env, AGY_FAST_SNAPSHOT_GIT: "on" },
     timeout: 5000,
   });
   const ssMs = +(performance.now() - t0).toFixed(2);

@@ -9,21 +9,16 @@ import { after, before, describe, it } from "node:test";
 import { MAX_FRAME_BYTES, McpStdioServer } from "../src/protocol/mcp.js";
 import { createAgyFastServer } from "../src/mcp-server-core.js";
 
-const MCP_SERVER_SCRIPT = path.resolve(process.cwd(), "dist", "mcp-server.mjs");
+const MCP_SERVER_SCRIPT = path.resolve(process.cwd(), "claude-plugin", "dist", "mcp-server.mjs");
 
 function buildCleanServerEnv(
   extraEnv: Record<string, string | undefined> = {},
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.ANTIGRAVITY_LS_VERSION;
-  delete env.ANTIGRAVITY_APP_DATA_DIR;
-  delete env.AGY_FAST_HOST;
-  delete env.AGY_FAST_EDITS_FORMAT;
   delete env.AGY_FAST_SCHEMA_COMPAT;
   delete env.AGY_FAST_TOOLS;
   delete env.AGY_FAST_CACHE_DIR;
-  delete env.PLUGIN_ROOT;
-  delete env.AGY_PLUGIN_ROOT;
+  delete env.CLAUDE_PLUGIN_ROOT;
   delete env.NODE_USE_ENV_PROXY;
   for (const [k, v] of Object.entries(extraEnv)) {
     if (v === undefined) delete env[k];
@@ -264,94 +259,9 @@ describe("MCP Stdio Server end-to-end", () => {
     assert.match(outlineText ?? "", /\[function\] greet/);
   });
 
-  it("adapts apply_edits inputSchema dynamically by Antigravity surface/version and honors overrides", async () => {
-    const probeSchema = async (
-      clientInfo: { name: string; version: string },
-      extraEnv: Record<string, string | undefined> = {},
-    ) => {
-      const res = await sendMessagesToServer(
-        [
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo },
-          }) + "\n",
-          JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n",
-        ],
-        extraEnv,
-      );
-      assert.equal(res.code, 0);
-      assert.equal(res.stderr, "");
-      const lines = res.stdout.trim().split("\n").map((l) => JSON.parse(l));
-      const tools = lines.find((l) => l.id === 2)?.result?.tools as Array<{
-        name: string;
-        inputSchema: { properties: { edits: { type: string } } };
-      }>;
-      for (const tool of tools) {
-        assert.equal(hasDisallowedSchemaKeyword(tool.inputSchema), false);
-      }
-      return tools.find((t) => t.name === "apply_edits")!.inputSchema.properties.edits.type;
-    };
-
-    // Pre-eager Antigravity CLI 1.5.0-1.5.7 switches edits schema to "string" (via clientInfo or LS env)
-    assert.equal(await probeSchema({ name: "antigravity-cli", version: "1.5.7" }), "string");
-    assert.equal(
-      await probeSchema({ name: "mcp-client", version: "1.0.0" }, { ANTIGRAVITY_LS_VERSION: "cli-1.5.6" }),
-      "string",
-    );
-    assert.equal(
-      await probeSchema({ name: "antigravity-cli", version: "1.5.7.4" }),
-      "string",
-    );
-
-    // Eager-capable CLI >=1.5.8, Desktop 2.0, IDE, older CLI <1.5.0, and third-party clients keep token-saving "array" schema
-    assert.equal(await probeSchema({ name: "antigravity-cli", version: "1.5.8" }), "array");
-    assert.equal(await probeSchema({ name: "antigravity-cli", version: "1.5.13" }), "array");
-    assert.equal(
-      await probeSchema({ name: "mcp-client", version: "1.0.0" }, { ANTIGRAVITY_LS_VERSION: "cli-1.5.13" }),
-      "array",
-    );
-    assert.equal(await probeSchema({ name: "Antigravity 2.0", version: "2.34.0" }), "array");
-    assert.equal(await probeSchema({ name: "antigravity-ide", version: "2.7.0" }), "array");
-    assert.equal(await probeSchema({ name: "antigravity-cli", version: "1.4.9" }), "array");
-    // Third-party clients launched inside a pre-eager agy shell must NOT inherit ambient CLI LS version
-    assert.equal(
-      await probeSchema({ name: "claude-code", version: "1.5.7" }, { ANTIGRAVITY_LS_VERSION: "cli-1.5.7" }),
-      "array",
-    );
-    assert.equal(
-      await probeSchema({ name: "cursor", version: "0.49.0" }, { ANTIGRAVITY_LS_VERSION: "cli-1.5.7" }),
-      "array",
-    );
-
-    // Explicit AGY_FAST_EDITS_FORMAT override works in both directions
-    assert.equal(
-      await probeSchema(
-        { name: "antigravity-cli", version: "1.5.7" },
-        { AGY_FAST_EDITS_FORMAT: "array" },
-      ),
-      "array",
-    );
-    assert.equal(
-      await probeSchema(
-        { name: "antigravity-cli", version: "1.5.13" },
-        { AGY_FAST_EDITS_FORMAT: "string" },
-      ),
-      "string",
-    );
-    assert.equal(
-      await probeSchema(
-        { name: "antigravity-ide", version: "2.7.0" },
-        { AGY_FAST_EDITS_FORMAT: "string" },
-      ),
-      "string",
-    );
-  });
-
-  it("keeps every serialized tools/list entry <= 1280 UTF-8 bytes in both array and string modes", async () => {
+  it("keeps every serialized tools/list entry <= 1280 UTF-8 bytes", async () => {
     const MAX_TOOL_SCHEMA_BYTES = 1280;
-    for (const mode of ["array", "string"] as const) {
+    for (const mode of ["array"] as const) {
       const res = await sendMessagesToServer(
         [
           JSON.stringify({
@@ -366,7 +276,6 @@ describe("MCP Stdio Server end-to-end", () => {
           }) + "\n",
           JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n",
         ],
-        { AGY_FAST_EDITS_FORMAT: mode },
       );
       assert.equal(res.code, 0);
       assert.equal(res.stderr, "");
@@ -378,7 +287,9 @@ describe("MCP Stdio Server end-to-end", () => {
       }>;
       assert.equal(tools.length, 5);
       for (const tool of tools) {
-        const bytes = Buffer.byteLength(JSON.stringify(tool), "utf8");
+        // _meta (anthropic/alwaysLoad) is protocol metadata, not model-facing text.
+        const { name, description, inputSchema } = tool;
+        const bytes = Buffer.byteLength(JSON.stringify({ name, description, inputSchema }), "utf8");
         assert.ok(
           bytes <= MAX_TOOL_SCHEMA_BYTES,
           `tool ${tool.name} (${mode} mode) is ${bytes} UTF-8 bytes, exceeding ${MAX_TOOL_SCHEMA_BYTES}B budget`,
@@ -879,7 +790,7 @@ describe("MCP Stdio Server end-to-end", () => {
         Buffer.byteLength(text, "utf8") <= 8_800,
         `Expected per-call inline cap <= 8800B, got ${Buffer.byteLength(text, "utf8")}`,
       );
-      assert.match(text, /use parallel read_file/);
+      assert.match(text, /parallel Read\(offset, limit\)/);
     }
   });
 
@@ -941,14 +852,18 @@ describe("MCP Stdio Server end-to-end", () => {
     assert.equal(badFrameBodies.filter((b) => b.error?.code === -32600).length, 2);
   });
 
-  it("refuses to silently fall back to PLUGIN_ROOT when cwd is omitted or relative without MCP roots/list (Issue #22)", async () => {
+  it("refuses to silently fall back to the plugin dir when cwd is omitted or relative without MCP roots/list (Issue #22)", async () => {
     const fakeRoot = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-hub-cwd-"));
-    const fakePluginDir = path.join(fakeRoot, ".gemini", "config", "plugins", "agy-fast");
+    const fakePluginDir = path.join(fakeRoot, ".claude", "plugins", "cache", "agy-fast", "agy-fast", "0.4.0");
     const realWorkspace = path.join(fakeRoot, "real-workspace");
     try {
       await fs.mkdir(path.join(fakePluginDir, "dist"), { recursive: true });
+      await fs.mkdir(path.join(fakePluginDir, ".claude-plugin"), { recursive: true });
       await fs.mkdir(realWorkspace, { recursive: true });
-      await fs.copyFile(path.resolve(process.cwd(), "plugin.json"), path.join(fakePluginDir, "plugin.json"));
+      await fs.copyFile(
+        path.resolve(process.cwd(), "claude-plugin", ".claude-plugin", "plugin.json"),
+        path.join(fakePluginDir, ".claude-plugin", "plugin.json"),
+      );
       await fs.copyFile(MCP_SERVER_SCRIPT, path.join(fakePluginDir, "dist", "mcp-server.mjs"));
       await fs.writeFile(path.join(realWorkspace, "app.ts"), "export function hubApp() { return 1; }\n", "utf8");
 
@@ -979,8 +894,8 @@ describe("MCP Stdio Server end-to-end", () => {
           child.stdin.end();
         });
 
-      // 1. Desktop 2.0 Hub without capabilities.roots: omitted/relative cwd MUST fail fast across all 5 tools,
-      //    while explicit absolute cwd works normally (even when PLUGIN_ROOT env var is not set).
+      // 1. A client without capabilities.roots: omitted/relative cwd MUST fail fast across all 5 tools,
+      //    while explicit absolute cwd works normally (even when CLAUDE_PLUGIN_ROOT is not set).
       const noRootsRes = await runInPluginDir([
         {
           jsonrpc: "2.0",
@@ -1021,13 +936,13 @@ describe("MCP Stdio Server end-to-end", () => {
             jsonrpc: "2.0",
             id: 1,
             method: "initialize",
-            params: { protocolVersion: "2025-11-25", capabilities: { roots: {} }, clientInfo: { name: "agy", version: "1.6.0" } },
+            params: { protocolVersion: "2025-11-25", capabilities: { roots: {} }, clientInfo: { name: "claude-code", version: "1.6.0" } },
           },
           { jsonrpc: "2.0", method: "notifications/initialized" },
           { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "quick_outline", arguments: { paths: ["app.ts"] } } },
           { jsonrpc: "2.0", id: "agy-fast-roots-1", result: { roots: [{ uri: pathToFileURL(realWorkspace).href }] } },
         ],
-        { PLUGIN_ROOT: fakePluginDir },
+        { CLAUDE_PLUGIN_ROOT: fakePluginDir },
       );
       assert.equal(withRootsRes.code, 0);
       const withRootsLines = withRootsRes.stdout.trim().split("\n").map((l) => JSON.parse(l));
@@ -1035,7 +950,7 @@ describe("MCP Stdio Server end-to-end", () => {
       assert.equal(rootCall?.result?.isError, false);
       assert.match(rootCall?.result?.content?.[0]?.text ?? "", /hubApp/);
 
-      // 3. Host with PLUGIN_ROOT env var set and empty roots: [] still fails fast
+      // 3. Host with CLAUDE_PLUGIN_ROOT set and empty roots: [] still fails fast
       const emptyRootsRes = await runInPluginDir(
         [
           {
@@ -1048,7 +963,7 @@ describe("MCP Stdio Server end-to-end", () => {
           { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "batch_search", arguments: { queries: [{ type: "glob", pattern: "**/*" }] } } },
           { jsonrpc: "2.0", id: "agy-fast-roots-1", result: { roots: [] } },
         ],
-        { PLUGIN_ROOT: fakePluginDir },
+        { CLAUDE_PLUGIN_ROOT: fakePluginDir },
       );
       assert.equal(emptyRootsRes.code, 0);
       const emptyRootsLines = emptyRootsRes.stdout.trim().split("\n").map((l) => JSON.parse(l));
@@ -1056,15 +971,19 @@ describe("MCP Stdio Server end-to-end", () => {
       assert.equal(emptyRootCall?.result?.isError, true);
       assert.match(emptyRootCall?.result?.content?.[0]?.text ?? "", /'cwd' is required.*plugin directory/i);
 
-      // 4. `install.mjs install --link` (`PLUGIN_ROOT` symlinked to a dev checkout containing
+      // 4. A linked install (`CLAUDE_PLUGIN_ROOT` symlinked to a dev checkout containing
       //    `src/mcp-server.ts`) still fails closed when omitted/relative cwd is passed without
       //    roots/list — both when spawned from the symlink AND when `process.cwd()` resolves
       //    to the physical `<dev-checkout>` path (POSIX getcwd behavior).
       const fakeDevCheckout = path.join(fakeRoot, "dev-checkout");
-      const linkedPluginDir = path.join(fakeRoot, ".gemini", "config", "plugins", "agy-fast-linked");
+      const linkedPluginDir = path.join(fakeRoot, ".claude", "plugins", "agy-fast-linked");
       await fs.mkdir(path.join(fakeDevCheckout, "src"), { recursive: true });
       await fs.mkdir(path.join(fakeDevCheckout, "dist"), { recursive: true });
-      await fs.copyFile(path.resolve(process.cwd(), "plugin.json"), path.join(fakeDevCheckout, "plugin.json"));
+      await fs.mkdir(path.join(fakeDevCheckout, ".claude-plugin"), { recursive: true });
+      await fs.copyFile(
+        path.resolve(process.cwd(), "claude-plugin", ".claude-plugin", "plugin.json"),
+        path.join(fakeDevCheckout, ".claude-plugin", "plugin.json"),
+      );
       await fs.writeFile(path.join(fakeDevCheckout, "src", "mcp-server.ts"), "export {};\n", "utf8");
       await fs.copyFile(MCP_SERVER_SCRIPT, path.join(fakeDevCheckout, "dist", "mcp-server.mjs"));
       let createdDevLink = false;
@@ -1089,7 +1008,7 @@ describe("MCP Stdio Server end-to-end", () => {
                   cwd: spawnCwd,
                   stdio: ["pipe", "pipe", "pipe"],
                   windowsHide: true,
-                  env: buildCleanServerEnv({ PLUGIN_ROOT: linkedPluginDir }),
+                  env: buildCleanServerEnv({ CLAUDE_PLUGIN_ROOT: linkedPluginDir }),
                 },
               );
               let stdout = "";
@@ -1533,12 +1452,10 @@ describe("MCP Stdio Server end-to-end", () => {
     assert.match(helpRes.stdout, /--schema-compat/);
   });
 
-  it("enforces zero runtime dependencies, bundle size budget, and portable bin packaging", async () => {
+  it("enforces zero runtime dependencies and the bundle size budget", async () => {
     const pkgPath = path.resolve(process.cwd(), "package.json");
     const pkg = JSON.parse(await fs.readFile(pkgPath, "utf8")) as {
       dependencies?: Record<string, string>;
-      bin?: Record<string, string>;
-      files?: string[];
     };
 
     assert.equal(
@@ -1546,15 +1463,11 @@ describe("MCP Stdio Server end-to-end", () => {
       0,
       "agy-fast must keep zero runtime dependencies",
     );
-    assert.equal(pkg.bin?.["agy-fast"], "./scripts/install.mjs");
-    assert.equal(pkg.bin?.["agy-fast-mcp"], "./dist/mcp-server.mjs");
-    assert.ok(Array.isArray(pkg.files) && pkg.files.includes("dist/*.mjs"));
-    assert.ok(Array.isArray(pkg.files) && pkg.files.includes("scripts/install.mjs"));
 
     const serverBuf = await fs.readFile(MCP_SERVER_SCRIPT);
     assert.ok(
       serverBuf.subarray(0, 32).toString("utf8").startsWith("#!/usr/bin/env node\n"),
-      "dist/mcp-server.mjs must start with a node shebang for portable npx/bin execution",
+      "dist/mcp-server.mjs must start with a node shebang",
     );
     // Keep readable unminified ESM output (`minify: false` in scripts/build.mjs)
     // while still guarding against accidental heavy dependency bloat.

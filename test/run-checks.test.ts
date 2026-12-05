@@ -194,7 +194,7 @@ describe("run_checks", () => {
 
   it("detects PowerShell syntax vs cross-platform commands and formats quoted executables", () => {
     assert.equal(
-      needsPowerShellOnWindows('node "$env:USERPROFILE\\.gemini\\dist\\benchmark.mjs" --help'),
+      needsPowerShellOnWindows('node "$env:USERPROFILE\\.claude\\dist\\tool.mjs" --help'),
       true,
     );
     assert.equal(
@@ -1163,15 +1163,13 @@ describe("run_checks", () => {
     const loneSurrogateRe =
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
     const spillFooterRe =
-      /\n\.\.\. \[Full output saved: (.+?) \([^)]+\); inspect with read_file\(StartLine, EndLine\) or batch_search\]$/;
+      /\n\.\.\. \[Full output saved: (.+?) \([^)]+\); inspect with Read\(offset, limit\) or batch_search\]$/;
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-run-checks-"));
     const cacheDir = path.join(tmpDir, "cache");
     const prevCacheDir = process.env.AGY_FAST_CACHE_DIR;
     const prevSpill = process.env.AGY_FAST_SPILL;
-    const prevGeminiHome = process.env.GEMINI_HOME;
     process.env.AGY_FAST_CACHE_DIR = cacheDir;
     delete process.env.AGY_FAST_SPILL;
-    delete process.env.GEMINI_HOME;
     try {
       // 1. End-to-end node --test + SGR spinner + npm banner in compact mode (non-truncated -> no spill)
       // Use temp .mjs fixtures so Windows cmd.exe never alters backslash escapes or non-ASCII argv literals.
@@ -1307,8 +1305,6 @@ describe("run_checks", () => {
       else process.env.AGY_FAST_CACHE_DIR = prevCacheDir;
       if (prevSpill === undefined) delete process.env.AGY_FAST_SPILL;
       else process.env.AGY_FAST_SPILL = prevSpill;
-      if (prevGeminiHome === undefined) delete process.env.GEMINI_HOME;
-      else process.env.GEMINI_HOME = prevGeminiHome;
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });

@@ -166,9 +166,9 @@ export function decodeProcessOutput(
 }
 
 /**
- * agy aborts an MCP tool call after 180 s ("timed out after 3m0s") and drops
- * its result. All commands of one tool call share this budget; the remaining
- * 30 s cover Windows process-tree kill grace, host scheduling, and formatting.
+ * Wall-clock budget for one MCP tool call. All commands of one call share it, so a
+ * call always returns well inside a 3-minute window; the headroom covers Windows
+ * process-tree kill grace, host scheduling, and formatting.
  */
 export const MCP_CALL_BUDGET_SEC = 150;
 
@@ -310,7 +310,6 @@ const WINDOWS_UNWRAP_SAFE_BINS = new Set([
   "docker",
   "kubectl",
   "terraform",
-  "agy",
 ]);
 
 const WINDOWS_UNWRAP_FORBIDDEN_META_RE =

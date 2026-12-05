@@ -23,16 +23,13 @@ if (entries.length === 0) {
 // Run the suite with an empty throw-away home so a contributor's own setup cannot change the
 // results: global and system git config (commit/tag signing, hooks, status settings), config
 // injected through GIT_CONFIG_* variables, global ignore files (which ripgrep reads as well),
-// local agy-fast switches (AGY_FAST_AUTO_UPDATE, AGY_FAST_UPDATE_CHANNEL, ...), and
-// Antigravity/plugin host context (GEMINI_HOME, PLUGIN_ROOT, AGY_PLUGIN_ROOT, ANTIGRAVITY_*)
-// are not inherited.
+// local agy-fast switches (AGY_FAST_*), and Claude Code plugin host context are not inherited.
 // Names are matched case-insensitively so Windows duplicates such as `Home` + `HOME` cannot survive.
 const DROPPED_ENV = new RegExp(
   `^(?:${[
     "AGY_FAST_.*",
     "NODE_USE_ENV_PROXY",
     "HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|XDG_CONFIG_HOME",
-    "GEMINI_HOME|PLUGIN_ROOT|AGY_PLUGIN_ROOT|ANTIGRAVITY_.*",
     // Claude Code plugin host context (set when the suite itself runs inside Claude Code)
     "CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|CLAUDE_PROJECT_DIR",
     "GIT_CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM|PARAMETERS|COUNT|KEY_.*|VALUE_.*)",
@@ -88,6 +85,9 @@ try {
   testEnv.HOME = testHome;
   testEnv.USERPROFILE = testHome;
   testEnv.GIT_CONFIG_NOSYSTEM = "1";
+  // Budget tests exercise the highest configurable inline ceiling (8800 B); the shipped
+  // 3800 B default is pinned by test/claude-host.test.ts, which passes its own env.
+  testEnv.AGY_FAST_INLINE_MAX_BYTES = "8800";
   if (process.platform === "win32") {
     const drive = path.parse(testHome).root.replace(/[\\/]+$/, "");
     testEnv.HOMEDRIVE = drive;

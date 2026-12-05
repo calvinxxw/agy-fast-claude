@@ -21,7 +21,7 @@ export {
 } from "./mcp-server-core.js";
 
 function main(): void {
-  // Claude Code plugin: point cache/spills at CLAUDE_PLUGIN_DATA and keep the self-updater off.
+  // Claude Code plugin: point cache/spills at CLAUDE_PLUGIN_DATA.
   applyClaudeCodeEnvDefaults(process.env);
   if (process.argv[2] === "--cli") {
     void runAgyFastCli(process.argv.slice(3))

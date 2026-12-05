@@ -45,32 +45,13 @@ jobs:
       - name: Build bundles
         run: npm run build
 
-      - name: Check dist/ bundles are up to date
+      - name: Check plugin bundles and manifests are up to date
         if: runner.os == 'Linux'
         run: |
-          if ! git diff --exit-code -- dist/; then
-            echo "::error::dist/*.mjs bundles are out of sync with src/. Run 'npm run build' and commit the updated dist/ files."
+          if ! git diff --exit-code -- claude-plugin/ .claude-plugin/; then
+            echo "::error::claude-plugin/ is out of sync with src/ or package.json. Run 'npm run build' and commit the result."
             exit 1
           fi
-
-      - name: Validate POSIX installer syntax
-        if: runner.os != 'Windows'
-        run: sh -n install.sh
-
-      - name: Validate Windows installer syntax
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $tokens = $null
-          $errors = $null
-          $scriptPath = (Resolve-Path -LiteralPath "install.ps1").Path
-          $null = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
-          if ($errors -and $errors.Count -gt 0) {
-            foreach ($err in $errors) {
-              [Console]::Error.WriteLine($err.ToString())
-            }
-            exit 1
-          }
 
       - name: Run test suite
         run: npm test

@@ -6,17 +6,11 @@ import { McpStdioServer, type McpToolDefinition } from "./protocol/mcp.js";
 import { MCP_CALL_BUDGET_SEC } from "./utils/exec-utils.js";
 import {
   ALWAYS_LOAD_META_KEY,
-  claudeCodeServerInstructions,
   resolveAlwaysLoadTools,
   resolveHostTerms,
+  serverInstructions,
   type HostTerms,
 } from "./utils/claude-host.js";
-import {
-  readSavedEditsFormatSync,
-  resolveHostCompat,
-  type EditsFormatMode,
-  type ResolvedHostCompat,
-} from "./utils/host-compat.js";
 import { runApplyEdits, type ApplyEditsInput } from "./tools/apply-edits.js";
 import { runBatchSearch, type BatchSearchInput } from "./tools/batch-search.js";
 import {
@@ -32,7 +26,7 @@ import {
   isFullAbsolutePath,
 } from "./utils/session-workspace.js";
 
-const SERVER_VERSION = "0.3.9";
+const SERVER_VERSION = "0.4.0";
 const DEFAULT_PLUGIN_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -53,7 +47,6 @@ export type SchemaCompatMode = "standard" | "minimal";
 
 export interface AgyFastServerOptions {
   env?: NodeJS.ProcessEnv;
-  configEditsFormat?: EditsFormatMode;
   schemaCompat?: SchemaCompatMode;
   processCwd?: () => string;
   pluginRoot?: string;
@@ -501,53 +494,41 @@ function inferCwdFromExplicitAbsoluteTargets(
   return null;
 }
 
-function buildApplyEditsToolDefinition(
-  compat: ResolvedHostCompat,
-  terms: HostTerms,
-): McpToolDefinition {
-  const preferStringEdits = compat.editsFormat === "string";
-  const editsSchema = preferStringEdits
-    ? {
-        type: "string",
-        description:
-          'JSON array string (1-50 files): [{"path","hunks"?:[{"target","replacement","startLine"?,"endLine"?,"replaceAll"?}],"create"?,"overwrite"?}]. Exact target in 1-based window (all if replaceAll). Nonempty hunks XOR full-file create. overwrite allows replacing via create. Native arrays also work, but call_mcp_tool can turn long ones into [].',
-      }
-    : {
-        type: "array",
-        minItems: 1,
-        maxItems: 50,
-        items: {
-          type: "object",
-          properties: {
-            path: { type: "string" },
-            hunks: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  target: { type: "string" },
-                  replacement: { type: "string" },
-                  startLine: { type: "integer", minimum: 1 },
-                  endLine: { type: "integer", minimum: 1 },
-                  replaceAll: { type: "boolean" },
-                },
-                required: ["target", "replacement"],
-              },
+function buildApplyEditsToolDefinition(terms: HostTerms): McpToolDefinition {
+  const editsSchema = {
+    type: "array",
+    minItems: 1,
+    maxItems: 50,
+    items: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        hunks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              target: { type: "string" },
+              replacement: { type: "string" },
+              startLine: { type: "integer", minimum: 1 },
+              endLine: { type: "integer", minimum: 1 },
+              replaceAll: { type: "boolean" },
             },
-            create: { type: "string" },
-            overwrite: { type: "boolean" },
+            required: ["target", "replacement"],
           },
-          required: ["path"],
         },
-      };
+        create: { type: "string" },
+        overwrite: { type: "boolean" },
+      },
+      required: ["path"],
+    },
+  };
 
   const baseDesc = `Atomic multi-file edits. One edits entry per file; copy exact current target text. Omit line bounds for a unique target; 1-based bounds. bestEffort writes valid files per file. dryRun validates only. verify cmd in cwd after writes (60s/4000 chars, ${MCP_CALL_BUDGET_SEC}s max). diff shows +-2 lines. ${terms.inlineMaxBytes}B UTF-8 max. ${terms.cwdNote}.`;
 
   return {
     name: "apply_edits",
-    description: preferStringEdits
-      ? baseDesc
-      : `${baseDesc} Use create XOR hunks; overwrite replaces files; replaceAll covers scope.`,
+    description: `${baseDesc} Use create XOR hunks; overwrite replaces files; replaceAll covers scope.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -579,8 +560,6 @@ export function createAgyFastServer(
   const env = options.env ?? process.env;
   const getProcessCwd = options.processCwd ?? (() => process.cwd());
   const scriptPluginRoot = options.pluginRoot ?? DEFAULT_PLUGIN_ROOT;
-  const savedEditsFormat =
-    options.configEditsFormat ?? readSavedEditsFormatSync(env);
   const selectedTools =
     options.tools !== undefined ? normalizeProvidedTools(options.tools) : undefined;
   const shouldRegister = (name: AgyFastToolName): boolean =>
@@ -600,12 +579,7 @@ export function createAgyFastServer(
       ? { ...shaped, _meta: { ...shaped._meta, [ALWAYS_LOAD_META_KEY]: true } }
       : shaped;
   };
-  let hostCompat = resolveHostCompat({
-    env,
-    configEditsFormat: savedEditsFormat,
-  });
-
-  // agy starts plugin servers in the plugin directory; resolve omitted or relative
+  // Claude Code may start plugin servers in the plugin directory; resolve omitted or relative
   // tool `cwd` values against the first valid workspace root without mutating process.cwd().
   // Never silently fall back to the installed plugin directory, the filesystem root or the
   // home directory when roots/list is unavailable.
@@ -700,14 +674,7 @@ export function createAgyFastServer(
   const server = new McpStdioServer({
     name: "agy-fast",
     version: SERVER_VERSION,
-    instructions: terms.claudeCode ? claudeCodeServerInstructions(terms) : undefined,
-    onInitialize: ({ clientInfo }) => {
-      hostCompat = resolveHostCompat({
-        clientInfo,
-        env,
-        configEditsFormat: savedEditsFormat,
-      });
-    },
+    instructions: serverInstructions(terms),
     shouldRequestRoots: (_toolName, args) => {
       const rawCwd = args.cwd;
       if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
@@ -738,7 +705,7 @@ export function createAgyFastServer(
     applySchemaCompat({
       name: "batch_search",
       description:
-        `Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git; type default regex (as Grep). ${terms.cwdNote}. path rel/abs file/dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (${terms.inlineMaxBytes}B UTF-8 max); glob sortBy=path (mtime newest).`,
+        `Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git; type default regex. ${terms.cwdNote}. path: file or dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (${terms.inlineMaxBytes}B UTF-8 max); glob sortBy=path (mtime newest).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -786,7 +753,7 @@ export function createAgyFastServer(
 
   if (shouldRegister("apply_edits")) {
     server.registerTool(
-    () => applySchemaCompat(buildApplyEditsToolDefinition(hostCompat, terms)),
+    () => applySchemaCompat(buildApplyEditsToolDefinition(terms)),
     async (args) => {
       const resolved = resolveToolArgs<ApplyEditsInput>("apply_edits", args);
       if (!resolved.ok) return { text: resolved.error, isError: true };
@@ -882,7 +849,7 @@ export function createAgyFastServer(
     applySchemaCompat({
       name: "run_checks",
       description:
-        `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer ${terms.shell}). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (${terms.claudeCode ? "" : "agy drops results at 180s; "}commands that cannot start are marked not run). ${terms.cwdNote}; command.cwd overrides; name is label. maxChars default 8000; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
+        `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer ${terms.shell}). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (commands that cannot start are marked not run). ${terms.cwdNote}; command.cwd overrides; name is label. maxChars default 8000; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
       inputSchema: {
         type: "object",
         properties: {

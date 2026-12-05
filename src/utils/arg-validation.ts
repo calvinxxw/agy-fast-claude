@@ -139,9 +139,9 @@ export function formatCorruptedArrayError(options: {
     details.push(`- ... (+${options.items.length - 8} more corrupted entries)`);
   }
   return [
-    `${options.header}: nested argument serialization corruption detected in call_mcp_tool.`,
+    `${options.header}: nested argument serialization corruption detected in the tool arguments.`,
     ...details,
     "",
-    `Hint: untyped call_mcp_tool Arguments can occasionally collapse nested objects/arrays into booleans, null, or an empty array. Do NOT retry the same ${options.toolName} payload — ${options.fallbackAdvice}`,
+    `Hint: nested objects/arrays in the arguments arrived as booleans, null, or an empty array. Do NOT retry the same ${options.toolName} payload — ${options.fallbackAdvice}`,
   ].join("\n");
 }

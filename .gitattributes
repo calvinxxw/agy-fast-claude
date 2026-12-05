@@ -1,3 +1,2 @@
-# Preserve LF line endings across platforms so SHA256SUMS.txt digests
-# generated on Linux match fresh clones on Windows (even with core.autocrlf=true).
+# Keep LF line endings everywhere so the committed plugin bundles match a fresh build on any OS.
 * text=auto eol=lf

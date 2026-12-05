@@ -527,7 +527,7 @@ describe("read_slices", () => {
     assert.equal(tooMany.isError, true);
     assert.match(tooMany.text, /max 40 outlines/);
 
-    // Explicit maxChars: 42000 must still stay <= 8800 bytes and surface read_file tip
+    // Explicit maxChars: 42000 must still stay <= 8800 bytes and surface the Read tip
     const bigSliceFile = path.join(tmpDir, "big-slice.ts");
     await fs.writeFile(
       bigSliceFile,
@@ -544,7 +544,7 @@ describe("read_slices", () => {
       Buffer.byteLength(capped.text, "utf8") <= 8_800,
       `Expected <= 8800B, got ${Buffer.byteLength(capped.text, "utf8")}`,
     );
-    assert.match(capped.text, /use parallel read_file/);
+    assert.match(capped.text, /parallel Read\(offset, limit\)/);
 
     // Outlining >20 dense files stays <= 8800 bytes and surfaces batch-size tip when over budget
     const denseDir = path.join(tmpDir, "dense-outlines");
@@ -566,7 +566,7 @@ describe("read_slices", () => {
       `Expected <= 8800B, got ${Buffer.byteLength(denseRes.text, "utf8")}`,
     );
     assert.match(denseRes.text, /module_29\.ts/);
-    assert.match(denseRes.text, /more top-level symbols in L\d+-L25 omitted; use batch_search or read_file/);
+    assert.match(denseRes.text, /more top-level symbols in L\d+-L25 omitted; use batch_search or Read/);
     assert.match(denseRes.text, /batch 10-20 files per call/);
   });
 
@@ -699,7 +699,7 @@ describe("read_slices", () => {
     });
     assert.equal(badSlices.isError, true);
     assert.match(badSlices.text, /slices\[0\]: received boolean \(false\)/);
-    assert.match(badSlices.text, /read_file/);
+    assert.match(badSlices.text, /Read\(offset, limit\)/);
 
     const stringified = await runReadSlices({
       cwd: tmpDir,
@@ -1124,7 +1124,7 @@ describe("read_slices", () => {
     const asciiRes = await runReadSlices({ cwd: tmpDir, outlines: [asciiRel] });
     assert.equal(asciiRes.isError, false);
     assert.ok(Buffer.byteLength(asciiRes.text, "utf8") <= 8_800);
-    const asciiMatch = /\n\.\.\. \(\+(\d+) more top-level symbols in L(\d+)-L(\d+) omitted; use batch_search or read_file\)$/.exec(asciiRes.text);
+    const asciiMatch = /\n\.\.\. \(\+(\d+) more top-level symbols in L(\d+)-L(\d+) omitted; use batch_search or Read\)$/.exec(asciiRes.text);
     assert.ok(asciiMatch);
     assert.equal(Number(asciiMatch[2]), (300 - Number(asciiMatch[1])) * 3 + 1);
     assert.equal(Number(asciiMatch[3]), 900);
@@ -1138,7 +1138,7 @@ describe("read_slices", () => {
     const h2Res = await runReadSlices({ cwd: tmpDir, outlines: [h2Rel], maxChars: 1_200 });
     assert.equal(h2Res.isError, false);
     assert.ok(h2Res.text.length <= 1_200);
-    const h2Match = /\n\.\.\. \(\+(\d+) more top-level symbols in L(\d+)-L(\d+) omitted; use batch_search or read_file\)$/.exec(h2Res.text);
+    const h2Match = /\n\.\.\. \(\+(\d+) more top-level symbols in L(\d+)-L(\d+) omitted; use batch_search or Read\)$/.exec(h2Res.text);
     assert.ok(h2Match);
     assert.equal(Number(h2Match[2]), (80 - Number(h2Match[1])) * 2 + 1);
     assert.equal(Number(h2Match[3]), 160);

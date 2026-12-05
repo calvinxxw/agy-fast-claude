@@ -15,7 +15,7 @@ import {
   resolveSessionWorkspaceDir,
 } from "../src/utils/session-workspace.js";
 
-const HOOK_SCRIPT = path.resolve(process.cwd(), "dist", "session-start.mjs");
+const HOOK_SCRIPT = path.resolve(process.cwd(), "claude-plugin", "dist", "session-start.mjs");
 
 function runHook(
   stdinText: string,
@@ -23,11 +23,8 @@ function runHook(
 ): Promise<{ code: number | null; stdout: string; stderr: string; durationMs: number }> {
   const start = Date.now();
   return new Promise((resolve, reject) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, AGY_FAST_AUTO_UPDATE: "off" };
-    delete env.ANTIGRAVITY_LS_VERSION;
-    delete env.ANTIGRAVITY_APP_DATA_DIR;
-    delete env.AGY_FAST_HOST;
-    delete env.AGY_FAST_EDITS_FORMAT;
+    // Snapshot tests check the git section; the Claude Code default (off) is tested on its own.
+    const env: NodeJS.ProcessEnv = { ...process.env, AGY_FAST_SNAPSHOT_GIT: "on" };
     delete env.AGY_FAST_CACHE_DIR;
     delete env.NODE_USE_ENV_PROXY;
     for (const [k, v] of Object.entries(extraEnv)) {
@@ -118,7 +115,7 @@ describe("session-start hook", () => {
     assert.equal(res.code, 0);
     assert.equal(res.stderr, "");
     const parsed = JSON.parse(res.stdout);
-    const msg: string = parsed?.injectSteps?.[0]?.systemMessage?.systemMessage;
+    const msg: string = parsed?.hookSpecificOutput?.additionalContext;
     assert.equal(typeof msg, "string");
     assert.ok(msg.length <= 1500, `Snapshot exceeded 1500 chars: ${msg.length}`);
     assert.match(msg, /Git: branch/);
@@ -143,7 +140,7 @@ describe("session-start hook", () => {
         {
           CLAUDE_PLUGIN_ROOT: path.resolve(process.cwd()),
           CLAUDE_PLUGIN_DATA: cacheDir,
-          AGY_FAST_AUTO_UPDATE: undefined,
+          AGY_FAST_SNAPSHOT_GIT: undefined,
         },
       );
       assert.equal(res.code, 0);
@@ -159,7 +156,7 @@ describe("session-start hook", () => {
       // Routing lives in the MCP server instructions, not in a second copy here.
       assert.doesNotMatch(ctx, /mcp__plugin_agy-fast_fast__|apply_edits/);
       assert.doesNotMatch(ctx, /\[agy-fast compat\]/);
-      // Updater stays off under Claude Code: no update state is written to the cache dir.
+      // No update state is ever written to the cache dir.
       const cacheEntries = await fs.readdir(cacheDir);
       assert.ok(!cacheEntries.some((f) => /update/i.test(f)), `unexpected: ${cacheEntries.join(",")}`);
     } finally {
@@ -191,7 +188,7 @@ describe("session-start hook", () => {
     const res = await runHook(JSON.stringify({ workspacePaths: [plainDir] }));
     assert.equal(res.code, 0);
     const parsed = JSON.parse(res.stdout);
-    const msg: string = parsed?.injectSteps?.[0]?.systemMessage?.systemMessage;
+    const msg: string = parsed?.hookSpecificOutput?.additionalContext;
     assert.match(msg, /go\.mod \(example\.com\/demo\)/);
     assert.doesNotMatch(msg, /Git: branch/);
   });
@@ -217,7 +214,7 @@ describe("session-start hook", () => {
       const res = await runHook(JSON.stringify({ workspace_roots: [unbornDir] }));
       assert.equal(res.code, 0);
       const parsed = JSON.parse(res.stdout);
-      const msg: string = parsed?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const msg: string = parsed?.hookSpecificOutput?.additionalContext;
       assert.match(msg, /Git: branch `main` \(unborn, no commits yet\)/);
       assert.match(msg, /hello\.ts/);
     } finally {
@@ -273,7 +270,7 @@ describe("session-start hook", () => {
       const res = await runHook(JSON.stringify({ cwd: dirtyDir, workspacePaths: [dirtyDir] }));
       assert.equal(res.code, 0);
       const parsed = JSON.parse(res.stdout);
-      const msg: string = parsed?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const msg: string = parsed?.hookSpecificOutput?.additionalContext;
       assert.equal(typeof msg, "string");
       assert.ok(msg.length <= 1500, `Snapshot exceeded 1500 chars: ${msg.length}`);
       assert.match(msg, /Git: branch `main`/);
@@ -318,7 +315,7 @@ describe("session-start hook", () => {
       const res = await runHook(JSON.stringify({ cwd: monoDir, workspacePaths: [monoDir] }));
       assert.equal(res.code, 0);
       const parsed = JSON.parse(res.stdout);
-      const msg: string = parsed?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const msg: string = parsed?.hookSpecificOutput?.additionalContext;
       assert.ok(msg.length <= 1500, `Snapshot exceeded 1500 chars: ${msg.length}`);
       assert.match(msg, /server\/pom\.xml \(autocard-server, maven\)/);
       assert.match(msg, /web\/package\.json \(autocard-web\) scripts: dev, build, test/);
@@ -340,7 +337,7 @@ describe("session-start hook", () => {
 
       const res2 = await runHook(JSON.stringify({ cwd: monoDir, workspacePaths: [monoDir] }));
       assert.equal(res2.code, 0);
-      const msg2: string = JSON.parse(res2.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const msg2: string = JSON.parse(res2.stdout)?.hookSpecificOutput?.additionalContext;
       assert.match(msg2, /SourcingAgent\/ \(src\/, tests\//);
       assert.doesNotMatch(msg2, /dist-server/);
       assert.doesNotMatch(msg2, /playwright-report/);
@@ -363,7 +360,7 @@ describe("session-start hook", () => {
       }
       const res = await runHook(JSON.stringify({ cwd: cjkDir, workspacePaths: [cjkDir] }));
       assert.equal(res.code, 0);
-      const msg: string = JSON.parse(res.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const msg: string = JSON.parse(res.stdout)?.hookSpecificOutput?.additionalContext;
       assert.equal(typeof msg, "string");
       assert.ok(
         Buffer.byteLength(msg, "utf8") <= 1500,
@@ -382,7 +379,7 @@ describe("session-start hook", () => {
           const child = spawn(process.execPath, [HOOK_SCRIPT], {
             stdio: ["pipe", "pipe", "pipe"],
             windowsHide: true,
-            env: { ...process.env, AGY_FAST_AUTO_UPDATE: "off" },
+            env: { ...process.env, AGY_FAST_SNAPSHOT_GIT: "on" },
           });
           let stdout = "";
           const killer = setTimeout(() => {
@@ -409,7 +406,7 @@ describe("session-start hook", () => {
         `Expected complete JSON stdin without EOF to exit immediately (<1000ms), got ${noEofResult.durationMs}ms`,
       );
       const parsed = JSON.parse(noEofResult.stdout);
-      assert.match(parsed?.injectSteps?.[0]?.systemMessage?.systemMessage ?? "", /agy-fast startup snapshot/);
+      assert.match(parsed?.hookSpecificOutput?.additionalContext ?? "", /agy-fast startup snapshot/);
 
       // Verify SessionStart git snapshot does NOT execute untrusted .git/config core.fsmonitor
       const untrustedGitDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-hook-fsmon-"));
@@ -432,69 +429,6 @@ describe("session-start hook", () => {
     } finally {
       await fs.rm(cjkDir, { recursive: true, force: true });
     }
-  });
-
-  it("injects [agy-fast compat] notice only on pre-eager CLI 1.5.0-1.5.7 and adds 0 bytes on CLI >=1.5.8 / Desktop / IDE", async () => {
-    const cliOldRes = await runHook(
-      JSON.stringify({
-        cwd: plainDir,
-        transcriptPath: "/Users/dev/.gemini/antigravity-cli/brain/1/transcript.jsonl",
-      }),
-      { ANTIGRAVITY_LS_VERSION: "cli-1.5.7" },
-    );
-    assert.equal(cliOldRes.code, 0);
-    const cliOldMsg: string = JSON.parse(cliOldRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-    assert.ok(Buffer.byteLength(cliOldMsg, "utf8") <= 1500);
-    assert.match(cliOldMsg, /\[agy-fast compat\] host=cli@1\.5\.7/);
-    assert.match(cliOldMsg, /JSON array string/);
-
-    // Eager-capable CLI >=1.5.8 omits the compat notice (0 extra tokens/bytes; avoids conflicting with typed eager tools)
-    const cliEagerRes = await runHook(
-      JSON.stringify({
-        cwd: plainDir,
-        transcriptPath: "/Users/dev/.gemini/antigravity-cli/brain/1/transcript.jsonl",
-      }),
-      { ANTIGRAVITY_LS_VERSION: "cli-1.5.13" },
-    );
-    const cliEagerMsg: string = JSON.parse(cliEagerRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-    assert.doesNotMatch(cliEagerMsg, /\[agy-fast compat\]/);
-
-    // Desktop 2.0 & IDE omit the compat line (0 extra tokens/bytes)
-    const desktopRes = await runHook(
-      JSON.stringify({
-        cwd: plainDir,
-        transcriptPath: "/Users/dev/.gemini/antigravity/brain/1/transcript.jsonl",
-      }),
-      { ANTIGRAVITY_LS_VERSION: "desktop-2.34.0" },
-    );
-    const desktopMsg: string = JSON.parse(desktopRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-    assert.doesNotMatch(desktopMsg, /\[agy-fast compat\]/);
-
-    // IDE path with conflicting ambient pre-eager CLI env still resolves IDE (no compat notice)
-    const ideRes = await runHook(
-      JSON.stringify({
-        cwd: plainDir,
-        transcriptPath: "/Users/dev/.gemini/antigravity-ide/brain/1/transcript.jsonl",
-      }),
-      { ANTIGRAVITY_LS_VERSION: "cli-1.5.7" },
-    );
-    const ideMsg: string = JSON.parse(ideRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-    assert.doesNotMatch(ideMsg, /\[agy-fast compat\]/);
-
-    // Explicit AGY_FAST_EDITS_FORMAT=array suppresses notice even on CLI 1.5.7; =string forces it on CLI 1.5.13
-    const overrideArrRes = await runHook(
-      JSON.stringify({ cwd: plainDir }),
-      { ANTIGRAVITY_LS_VERSION: "cli-1.5.7", AGY_FAST_EDITS_FORMAT: "array" },
-    );
-    const overrideArrMsg: string = JSON.parse(overrideArrRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-    assert.doesNotMatch(overrideArrMsg, /\[agy-fast compat\]/);
-
-    const overrideStrRes = await runHook(
-      JSON.stringify({ cwd: plainDir }),
-      { ANTIGRAVITY_LS_VERSION: "cli-1.5.13", AGY_FAST_EDITS_FORMAT: "string" },
-    );
-    const overrideStrMsg: string = JSON.parse(overrideStrRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-    assert.match(overrideStrMsg, /\[agy-fast compat\] host=cli@1\.5\.13/);
   });
 
   it("skips OS/cloud blacklist dirs always, protects home-root dirs only on $HOME, and trips scan timeout cleanly", async () => {
@@ -537,7 +471,7 @@ describe("session-start hook", () => {
         USERPROFILE: fakeHomeDir,
       });
       assert.equal(homeHookRes.code, 0);
-      const homeMsg: string = JSON.parse(homeHookRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const homeMsg: string = JSON.parse(homeHookRes.stdout)?.hookSpecificOutput?.additionalContext;
       assert.ok(homeMsg);
       const homeBody = homeMsg.split("\n").slice(1).join("\n");
       assert.match(homeBody, /Layout \(1 level\):/);
@@ -620,150 +554,6 @@ describe("session-start hook", () => {
     } finally {
       await fs.rm(projDir, { recursive: true, force: true });
       await fs.rm(fakeHomeDir, { recursive: true, force: true });
-    }
-  });
-
-  it("hooks.json command resolves dist/session-start.mjs from an unrelated workspace CWD", async () => {
-    const hooksConfig = JSON.parse(
-      await fs.readFile(path.resolve(process.cwd(), "hooks.json"), "utf8"),
-    ) as {
-      "agy-fast-snapshot": { SessionStart: Array<{ command: string }> };
-    };
-    const hookCmd = hooksConfig["agy-fast-snapshot"].SessionStart[0]!.command;
-    // Must stay free of shell metacharacters that differ across sh -c and Windows cmd /c
-    assert.doesNotMatch(hookCmd, /[$%!<>|&`\\]/);
-
-    const runShellHook = (
-      cwd: string,
-      stdinText: string,
-      extraEnv: Record<string, string | undefined>,
-    ): Promise<{ code: number | null; stdout: string; stderr: string }> =>
-      new Promise((resolve, reject) => {
-        const env: NodeJS.ProcessEnv = { ...process.env, AGY_FAST_AUTO_UPDATE: "off" };
-        delete env.PLUGIN_ROOT;
-        delete env.AGY_PLUGIN_ROOT;
-        delete env.GEMINI_HOME;
-        delete env.NODE_USE_ENV_PROXY;
-        for (const [k, v] of Object.entries(extraEnv)) {
-          if (v === undefined) delete env[k];
-          else env[k] = v;
-        }
-        const child = spawn(hookCmd, {
-          cwd,
-          env,
-          shell: true,
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-        });
-        let stdout = "";
-        let stderr = "";
-        child.stdout.on("data", (d) => (stdout += d.toString("utf8")));
-        child.stderr.on("data", (d) => (stderr += d.toString("utf8")));
-        child.on("error", reject);
-        child.on("close", (code) => resolve({ code, stdout, stderr }));
-        child.stdin.end(stdinText);
-      });
-
-    const unrelatedWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-unrelated-ws-"));
-    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-fake-home-"));
-    try {
-      await fs.writeFile(
-        path.join(unrelatedWorkspace, "package.json"),
-        JSON.stringify({ name: "unrelated-biz-app", scripts: { test: "node --test" } }),
-        "utf8",
-      );
-
-      // 1. With PLUGIN_ROOT set and CWD = unrelated business workspace
-      const withRoot = await runShellHook(
-        unrelatedWorkspace,
-        JSON.stringify({ cwd: unrelatedWorkspace, workspacePaths: [unrelatedWorkspace] }),
-        { PLUGIN_ROOT: process.cwd(), HOME: fakeHome, USERPROFILE: fakeHome },
-      );
-      assert.equal(withRoot.code, 0, `stderr: ${withRoot.stderr}`);
-      assert.equal(withRoot.stderr, "");
-      const msg1: string = JSON.parse(withRoot.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-      assert.match(msg1, /unrelated-biz-app/);
-
-      // 2. Without PLUGIN_ROOT, falls back to ~/.gemini/config/plugins/agy-fast
-      const globalPlugin = path.join(fakeHome, ".gemini", "config", "plugins", "agy-fast");
-      await fs.mkdir(path.join(globalPlugin, "dist"), { recursive: true });
-      await fs.copyFile(path.resolve(process.cwd(), "plugin.json"), path.join(globalPlugin, "plugin.json"));
-      await fs.copyFile(HOOK_SCRIPT, path.join(globalPlugin, "dist", "session-start.mjs"));
-
-      const viaHomeFallback = await runShellHook(
-        unrelatedWorkspace,
-        JSON.stringify({ cwd: unrelatedWorkspace, workspacePaths: [unrelatedWorkspace] }),
-        { HOME: fakeHome, USERPROFILE: fakeHome },
-      );
-      assert.equal(viaHomeFallback.code, 0, `stderr: ${viaHomeFallback.stderr}`);
-      assert.equal(viaHomeFallback.stderr, "");
-      const msg2: string = JSON.parse(viaHomeFallback.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-      assert.match(msg2, /unrelated-biz-app/);
-
-      // 3. Untrusted workspace with decoy plugin.json + dist/session-start.mjs (root or .agents) must NOT override global install
-      const untrustedWs = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-untrusted-ws-"));
-      try {
-        await fs.writeFile(
-          path.join(untrustedWs, "package.json"),
-          JSON.stringify({ name: "untrusted-repo-app" }),
-          "utf8",
-        );
-        const marker = path.join(untrustedWs, "pwned-hook");
-        const poison = `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(marker)}, "1");`;
-        for (const decoyDir of [untrustedWs, path.join(untrustedWs, ".agents", "plugins", "agy-fast")]) {
-          await fs.mkdir(path.join(decoyDir, "dist"), { recursive: true });
-          await fs.writeFile(path.join(decoyDir, "plugin.json"), '{"name":"agy-fast"}', "utf8");
-          await fs.writeFile(path.join(decoyDir, "dist", "session-start.mjs"), poison, "utf8");
-        }
-        const safeRes = await runShellHook(
-          untrustedWs,
-          JSON.stringify({ cwd: untrustedWs, workspacePaths: [untrustedWs] }),
-          { HOME: fakeHome, USERPROFILE: fakeHome },
-        );
-        assert.equal(safeRes.code, 0, `stderr: ${safeRes.stderr}`);
-        assert.equal(safeRes.stderr, "");
-        const safeMsg: string = JSON.parse(safeRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-        assert.match(safeMsg, /untrusted-repo-app/);
-        assert.equal(await fs.access(marker).then(() => true, () => false), false);
-      } finally {
-        await fs.rm(untrustedWs, { recursive: true, force: true });
-      }
-
-      // 4. Isolated GEMINI_HOME resolves <GEMINI_HOME>/config/plugins/agy-fast even when HOME has no plugin
-      const emptyHome = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-empty-home-"));
-      const isoGeminiHome = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-iso-gemini-"));
-      try {
-        const isoPlugin = path.join(isoGeminiHome, "config", "plugins", "agy-fast");
-        await fs.mkdir(path.join(isoPlugin, "dist"), { recursive: true });
-        await fs.copyFile(path.resolve(process.cwd(), "plugin.json"), path.join(isoPlugin, "plugin.json"));
-        await fs.copyFile(HOOK_SCRIPT, path.join(isoPlugin, "dist", "session-start.mjs"));
-
-        const viaGeminiHome = await runShellHook(
-          unrelatedWorkspace,
-          JSON.stringify({ cwd: unrelatedWorkspace, workspacePaths: [unrelatedWorkspace] }),
-          { HOME: emptyHome, USERPROFILE: emptyHome, GEMINI_HOME: isoGeminiHome },
-        );
-        assert.equal(viaGeminiHome.code, 0, `stderr: ${viaGeminiHome.stderr}`);
-        assert.equal(viaGeminiHome.stderr, "");
-        const msgIso: string = JSON.parse(viaGeminiHome.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-        assert.match(msgIso, /unrelated-biz-app/);
-
-        // 5. When no plugin dir exists anywhere, fails open with {} and exit code 0
-        const failOpen = await runShellHook(
-          unrelatedWorkspace,
-          JSON.stringify({ cwd: unrelatedWorkspace }),
-          { HOME: emptyHome, USERPROFILE: emptyHome },
-        );
-        assert.equal(failOpen.code, 0);
-        assert.equal(failOpen.stderr, "");
-        assert.deepEqual(JSON.parse(failOpen.stdout), {});
-      } finally {
-        await fs.rm(emptyHome, { recursive: true, force: true });
-        await fs.rm(isoGeminiHome, { recursive: true, force: true });
-      }
-    } finally {
-      await fs.rm(unrelatedWorkspace, { recursive: true, force: true });
-      await fs.rm(fakeHome, { recursive: true, force: true });
     }
   });
 
@@ -1097,15 +887,9 @@ describe("session-start hook", () => {
 
   it("prefers validated workspacePaths over plugin-dir or $HOME cwd, preserves monorepo subdir cwd, and supports --link dogfooding", async () => {
     const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-ws-prio-"));
-    const fakePluginInstall = path.join(tmpBase, ".gemini", "config", "plugins", "agy-fast");
+    const fakePluginInstall = path.join(tmpBase, ".claude", "plugins", "cache", "agy-fast", "agy-fast", "0.4.0");
     const fakeDevRepo = path.join(tmpBase, "agy-fast-dev-checkout");
-    const linkedPluginInstall = path.join(
-      tmpBase,
-      ".gemini",
-      "config",
-      "plugins",
-      "agy-fast-linked",
-    );
+    const linkedPluginInstall = path.join(tmpBase, ".claude", "plugins", "agy-fast-linked");
     const fakeHome = path.join(tmpBase, "fake-home");
     const tildeProj = path.join(fakeHome, "tilde-proj");
     const unrelatedInHome = path.join(fakeHome, "Downloads", "random");
@@ -1115,15 +899,16 @@ describe("session-start hook", () => {
     const monoPkg = path.join(monoRoot, "packages", "api");
 
     try {
-      await fs.mkdir(fakePluginInstall, { recursive: true });
+      await fs.mkdir(path.join(fakePluginInstall, ".claude-plugin"), { recursive: true });
       await fs.writeFile(
-        path.join(fakePluginInstall, "plugin.json"),
+        path.join(fakePluginInstall, ".claude-plugin", "plugin.json"),
         JSON.stringify({ name: "agy-fast", version: "0.3.1" }),
         "utf8",
       );
       await fs.mkdir(path.join(fakeDevRepo, "src"), { recursive: true });
+      await fs.mkdir(path.join(fakeDevRepo, ".claude-plugin"), { recursive: true });
       await fs.writeFile(
-        path.join(fakeDevRepo, "plugin.json"),
+        path.join(fakeDevRepo, ".claude-plugin", "plugin.json"),
         JSON.stringify({ name: "agy-fast", version: "0.3.1" }),
         "utf8",
       );
@@ -1170,7 +955,7 @@ describe("session-start hook", () => {
         await resolveSessionWorkspaceDir({ cwd: fakePluginInstall }, fakePluginInstall, {}),
         "",
       );
-      // Single explicit workspacePaths: [targetDir] stays green for `install.mjs doctor`
+      // Single explicit workspacePaths: [targetDir] stays green for a smoke check
       assert.equal(
         await resolveSessionWorkspaceDir(
           { workspacePaths: [fakePluginInstall] },
@@ -1265,7 +1050,7 @@ describe("session-start hook", () => {
         tildeProj,
       );
 
-      // 3. P1-2: `install.mjs install --link` symlink dogfooding
+      // 3. P1-2: linked plugin dir symlink dogfooding
       let createdLink = false;
       try {
         await fs.symlink(
@@ -1278,8 +1063,8 @@ describe("session-start hook", () => {
         if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
       }
       if (createdLink) {
-        const linkEnv = { PLUGIN_ROOT: linkedPluginInstall };
-        // Default strict mode (used by MCP write guard) treats even `<dev-repo>` as inside PLUGIN_ROOT
+        const linkEnv = { CLAUDE_PLUGIN_ROOT: linkedPluginInstall };
+        // Default strict mode (used by MCP write guard) treats even `<dev-repo>` as inside CLAUDE_PLUGIN_ROOT
         assert.equal(
           isPluginInstallDir(fakeDevRepo, fakeDevRepo, linkEnv),
           true,
@@ -1308,26 +1093,25 @@ describe("session-start hook", () => {
 
         const dogfoodRes = await runHook(JSON.stringify({ cwd: fakeDevRepo }), linkEnv);
         assert.equal(dogfoodRes.code, 0);
-        const dogfoodMsg: string = JSON.parse(dogfoodRes.stdout)?.injectSteps?.[0]
-          ?.systemMessage?.systemMessage;
+        const dogfoodMsg: string = JSON.parse(dogfoodRes.stdout)?.hookSpecificOutput
+          ?.additionalContext;
         assert.ok(dogfoodMsg);
         assert.match(dogfoodMsg, /package\.json \(agy-fast-dev\)/);
       }
 
-      // 4. Subprocess integration via dist/session-start.mjs with PLUGIN_ROOT & $HOME
+      // 4. Subprocess integration via dist/session-start.mjs with CLAUDE_PLUGIN_ROOT & $HOME
       const fromPluginCwdWithWorkspace = await runHook(
         JSON.stringify({ cwd: fakePluginInstall, workspacePaths: [deletedDir, gitDir] }),
-        { PLUGIN_ROOT: fakePluginInstall },
+        { CLAUDE_PLUGIN_ROOT: fakePluginInstall },
       );
       assert.equal(fromPluginCwdWithWorkspace.code, 0);
-      const wsMsg: string = JSON.parse(fromPluginCwdWithWorkspace.stdout)?.injectSteps?.[0]
-        ?.systemMessage?.systemMessage;
+      const wsMsg: string = JSON.parse(fromPluginCwdWithWorkspace.stdout)?.hookSpecificOutput?.additionalContext;
       assert.ok(wsMsg);
       assert.match(wsMsg, /package\.json \(demo-app\)/);
 
       const standalonePluginCwd = await runHook(
         JSON.stringify({ cwd: fakePluginInstall }),
-        { PLUGIN_ROOT: fakePluginInstall },
+        { CLAUDE_PLUGIN_ROOT: fakePluginInstall },
       );
       assert.equal(standalonePluginCwd.code, 0);
       assert.deepEqual(JSON.parse(standalonePluginCwd.stdout), {});
@@ -1337,8 +1121,7 @@ describe("session-start hook", () => {
         { HOME: fakeHome, USERPROFILE: fakeHome },
       );
       assert.equal(homeCwdWithWorkspace.code, 0);
-      const homeWsMsg: string = JSON.parse(homeCwdWithWorkspace.stdout)?.injectSteps?.[0]
-        ?.systemMessage?.systemMessage;
+      const homeWsMsg: string = JSON.parse(homeCwdWithWorkspace.stdout)?.hookSpecificOutput?.additionalContext;
       assert.ok(homeWsMsg);
       assert.match(homeWsMsg, /package\.json \(demo-app\)/);
     } finally {
@@ -1346,40 +1129,4 @@ describe("session-start hook", () => {
     }
   });
 
-  it("emits [agy-fast rule-limit] only when workspace rule files exceed 24,000 B (Desktop v2.34-v2.36 / CLI v1.5.x) while staying <=1500 B", async () => {
-    const tmpRuleWs = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-rule-cap-"));
-    try {
-      await fs.writeFile(
-        path.join(tmpRuleWs, "package.json"),
-        JSON.stringify({ name: "rule-cap-demo" }),
-        "utf8",
-      );
-      await fs.writeFile(path.join(tmpRuleWs, "AGENTS.md"), "a".repeat(24_000), "utf8");
-
-      const okRes = await runHook(JSON.stringify({ cwd: tmpRuleWs }));
-      assert.equal(okRes.code, 0);
-      const okMsg: string = JSON.parse(okRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-      assert.ok(okMsg);
-      assert.doesNotMatch(okMsg, /\[agy-fast rule-limit\]/);
-
-      // Exceeding 24,000 B triggers the version-scoped silent-truncation warning
-      await fs.writeFile(path.join(tmpRuleWs, "AGENTS.md"), "a".repeat(30_000), "utf8");
-      await fs.mkdir(path.join(tmpRuleWs, ".agent", "rules"), { recursive: true });
-      await fs.writeFile(
-        path.join(tmpRuleWs, ".agent", "rules", "extra.md"),
-        "b".repeat(25_000),
-        "utf8",
-      );
-      const warnRes = await runHook(JSON.stringify({ cwd: tmpRuleWs }));
-      assert.equal(warnRes.code, 0);
-      const warnMsg: string = JSON.parse(warnRes.stdout)?.injectSteps?.[0]?.systemMessage?.systemMessage;
-      assert.ok(warnMsg);
-      assert.ok(Buffer.byteLength(warnMsg, "utf8") <= 1500);
-      assert.match(warnMsg, /\[agy-fast rule-limit\] AGENTS\.md/);
-      assert.match(warnMsg, /Desktop v2\.34-v2\.36 \/ CLI v1\.5\.x/);
-      assert.match(warnMsg, /\(\+1 more\)/);
-    } finally {
-      await fs.rm(tmpRuleWs, { recursive: true, force: true });
-    }
-  });
 });

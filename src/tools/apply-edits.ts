@@ -531,7 +531,7 @@ function extractLineTokens(trimmedLine: string): string[] {
 /**
  * Locate the closest matching region in the file (optionally bounded to a
  * 1-based line window) so the caller can fix a mismatched hunk immediately
- * without dumping an 80-line range or doing an extra read_file round-trip.
+ * without dumping an 80-line range or doing an extra Read round-trip.
  */
 function findClosestRegionSnippet(
   fileLines: readonly string[],
@@ -2296,8 +2296,8 @@ export async function runApplyEdits(
     };
   }
   const rawEdits = parsedEdits.value;
-  // A model never means to send zero edits; on agy CLI 1.5.x a long native
-  // array of edit objects can reach the server as [] with the payload lost.
+  // A model never means to send zero edits; a client that mangles a long native
+  // array of edit objects can deliver it as [] with the payload lost.
   if (rawEdits.length === 0) {
     return corruptedEditsError([
       { label: "edits", value: rawEdits, expected: "a non-empty array of edit objects" },

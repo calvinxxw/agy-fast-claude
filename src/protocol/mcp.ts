@@ -366,7 +366,7 @@ export class McpStdioServer {
       try {
         this.onInitialize?.({ clientInfo, protocolVersion });
       } catch {
-        // Never fail initialize due to optional host-compat inspection
+        // Never fail initialize because of an onInitialize callback
       }
       return {
         jsonrpc: "2.0",

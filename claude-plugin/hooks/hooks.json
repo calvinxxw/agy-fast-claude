@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/session-start.mjs\" --host claude-code",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/session-start.mjs\"",
             "timeout": 5
           }
         ]

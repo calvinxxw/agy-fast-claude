@@ -5,36 +5,26 @@
 // src/utils/claude-host.ts
 import os from "node:os";
 import path from "node:path";
-var CLAUDE_CODE_HOST_AGENT = "claude-code";
-var CLAUDE_CODE_INLINE_MAX_BYTES = 3800;
-var ANTIGRAVITY_INLINE_MAX_BYTES = 8800;
+var DEFAULT_INLINE_MAX_BYTES = 3800;
+var MAX_INLINE_MAX_BYTES = 8800;
 var MIN_INLINE_MAX_BYTES = 2e3;
-function isClaudeCodeHost(env = process.env, argv = process.argv) {
-  const agent = env.AGY_FAST_HOST_AGENT?.trim().toLowerCase();
-  if (agent) return agent === CLAUDE_CODE_HOST_AGENT;
-  if (argv.includes(`--host=${CLAUDE_CODE_HOST_AGENT}`)) return true;
-  const hostIdx = argv.indexOf("--host");
-  if (hostIdx >= 0 && argv[hostIdx + 1] === CLAUDE_CODE_HOST_AGENT) return true;
-  return typeof env.CLAUDE_PLUGIN_ROOT === "string" && env.CLAUDE_PLUGIN_ROOT.trim() !== "";
-}
-var CLAUDE_CODE_ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
+var ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
 var ALWAYS_LOAD_META_KEY = "anthropic/alwaysLoad";
-function resolveAlwaysLoadTools(env = process.env, argv = process.argv) {
-  if (!isClaudeCodeHost(env, argv)) return /* @__PURE__ */ new Set();
+function resolveAlwaysLoadTools(env = process.env) {
   const raw = env.AGY_FAST_ALWAYS_LOAD?.trim();
-  if (raw === void 0 || raw === "") return new Set(CLAUDE_CODE_ALWAYS_LOAD_DEFAULT);
+  if (raw === void 0 || raw === "") return new Set(ALWAYS_LOAD_DEFAULT);
   if (["off", "none", "0", "false"].includes(raw.toLowerCase())) return /* @__PURE__ */ new Set();
   return new Set(raw.split(",").map((s) => s.trim()).filter((s) => s !== ""));
 }
-function resolveInlineMaxBytes(env = process.env, argv = process.argv) {
+function resolveInlineMaxBytes(env = process.env) {
   const raw = env.AGY_FAST_INLINE_MAX_BYTES?.trim();
   if (raw) {
     const n = Number(raw);
     if (Number.isFinite(n)) {
-      return Math.max(MIN_INLINE_MAX_BYTES, Math.min(ANTIGRAVITY_INLINE_MAX_BYTES, Math.trunc(n)));
+      return Math.max(MIN_INLINE_MAX_BYTES, Math.min(MAX_INLINE_MAX_BYTES, Math.trunc(n)));
     }
   }
-  return isClaudeCodeHost(env, argv) ? CLAUDE_CODE_INLINE_MAX_BYTES : ANTIGRAVITY_INLINE_MAX_BYTES;
+  return DEFAULT_INLINE_MAX_BYTES;
 }
 function homeDir(env) {
   const fromEnv = process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
@@ -48,64 +38,43 @@ function homeDir(env) {
 function isUsableAbsolute(p) {
   return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
 }
-function applyClaudeCodeEnvDefaults(env = process.env, argv = process.argv) {
-  if (!isClaudeCodeHost(env, argv)) return false;
-  env.AGY_FAST_HOST_AGENT ??= CLAUDE_CODE_HOST_AGENT;
-  const pluginRoot = env.CLAUDE_PLUGIN_ROOT?.trim();
-  if (isUsableAbsolute(pluginRoot) && !env.PLUGIN_ROOT?.trim()) {
-    env.PLUGIN_ROOT = pluginRoot;
-  }
-  if (!isUsableAbsolute(env.AGY_FAST_CACHE_DIR)) {
-    const data = env.CLAUDE_PLUGIN_DATA?.trim();
-    if (isUsableAbsolute(data)) {
-      env.AGY_FAST_CACHE_DIR = data;
-    } else {
-      const home = homeDir(env);
-      if (home) env.AGY_FAST_CACHE_DIR = path.join(home, ".claude", "cache", "agy-fast");
-      else delete env.AGY_FAST_CACHE_DIR;
-    }
-  }
-  if (!env.AGY_FAST_AUTO_UPDATE?.trim()) env.AGY_FAST_AUTO_UPDATE = "off";
-  return true;
+function defaultCacheDir(env = process.env) {
+  const data = env.CLAUDE_PLUGIN_DATA?.trim();
+  if (isUsableAbsolute(data)) return data;
+  const home = homeDir(env);
+  return home ? path.join(home, ".claude", "cache", "agy-fast") : void 0;
 }
-function resolveHostTerms(env = process.env, argv = process.argv) {
-  const inlineMaxBytes = resolveInlineMaxBytes(env, argv);
-  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
-  if (isClaudeCodeHost(env, argv)) {
-    const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
-    return {
-      claudeCode: true,
-      inlineMaxBytes,
-      capLabel,
-      rangedRead: "Read(offset, limit)",
-      shell: "Bash",
-      cwdNote: "cwd defaults to the project root; set it for paths outside",
-      bulkReadAdvice: `For more known lines, use ${shortRead}.`,
-      sliceTruncationTip: `
-[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
-    };
+function applyClaudeCodeEnvDefaults(env = process.env) {
+  if (!isUsableAbsolute(env.AGY_FAST_CACHE_DIR)) {
+    const dir = defaultCacheDir(env);
+    if (dir) env.AGY_FAST_CACHE_DIR = dir;
+    else delete env.AGY_FAST_CACHE_DIR;
   }
+}
+function resolveHostTerms(env = process.env) {
+  const inlineMaxBytes = resolveInlineMaxBytes(env);
+  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
+  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
   return {
-    claudeCode: false,
     inlineMaxBytes,
     capLabel,
-    rangedRead: "read_file(StartLine, EndLine)",
-    shell: "run_command",
-    cwdNote: "Absolute cwd if no roots/list (Desktop 2.0 Hub)",
-    bulkReadAdvice: "For >150 known lines total, prefer parallel read_file(StartLine, EndLine) if available (agy: 46KB/call, no remote check).",
+    rangedRead: "Read(offset, limit)",
+    shell: "Bash",
+    cwdNote: "cwd defaults to the project root; set it for paths outside",
+    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
     sliceTruncationTip: `
-[tip: MCP responses are hard-capped <=${capLabel} inline; for >150 lines across files, use parallel read_file(StartLine, EndLine) (46KB/call, 0 remote check)]`
+[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
   };
 }
 var HOST_TERMS = resolveHostTerms();
-function claudeCodeServerInstructions(terms) {
+function serverInstructions(terms) {
   return [
     `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
     '- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:"<cmd>"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.',
     '- >=2 searches in one turn: batch_search {cwd?, queries:[{pattern, type?:"regex"(default)|"text"|"glob"|"fuzzy"|"git", path?, outputMode?:"files_with_matches"|"count"}]}. One search: Grep.',
     `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:["path:40-90"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
     "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those edits miss the session's edit record.",
-    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
+    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background; on Windows commands run under cmd.exe, so no bash syntax); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
     `- A "Full output saved: <path>" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
     "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project."
   ].join("\n");
@@ -219,10 +188,10 @@ function formatCorruptedArrayError(options) {
     details.push(`- ... (+${options.items.length - 8} more corrupted entries)`);
   }
   return [
-    `${options.header}: nested argument serialization corruption detected in call_mcp_tool.`,
+    `${options.header}: nested argument serialization corruption detected in the tool arguments.`,
     ...details,
     "",
-    `Hint: untyped call_mcp_tool Arguments can occasionally collapse nested objects/arrays into booleans, null, or an empty array. Do NOT retry the same ${options.toolName} payload \u2014 ${options.fallbackAdvice}`
+    `Hint: nested objects/arrays in the arguments arrived as booleans, null, or an empty array. Do NOT retry the same ${options.toolName} payload \u2014 ${options.fallbackAdvice}`
   ].join("\n");
 }
 
@@ -466,8 +435,7 @@ var WINDOWS_UNWRAP_SAFE_BINS = /* @__PURE__ */ new Set([
   "gh",
   "docker",
   "kubectl",
-  "terraform",
-  "agy"
+  "terraform"
 ]);
 var WINDOWS_UNWRAP_FORBIDDEN_META_RE = /[|;&><`$(){}@%!^*\r\n'#,?\[\]~\x00-\x08\x0b\x0c\x0e-\x1f\u0085\u00a0\u2013-\u2015\u2018-\u201f\u2028\u2029\u3000]/;
 function hasSafeBalancedDoubleQuotes(text) {
@@ -1568,7 +1536,7 @@ function normalizeTerminalOutput(raw) {
   }
   return normalizedLines.join("\n").trimEnd();
 }
-var DEFAULT_INLINE_MAX_BYTES = resolveInlineMaxBytes(process.env);
+var DEFAULT_INLINE_MAX_BYTES2 = resolveInlineMaxBytes(process.env);
 function sliceUtf8Bytes(text, maxBytes) {
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) return "";
   const limit = Math.trunc(maxBytes);
@@ -2666,18 +2634,9 @@ function resolveSpillPaths(env = process.env, platform = process.platform) {
     const spillDir2 = path4.join(cacheDir2, "spills");
     return { cacheDir: cacheDir2, spillDir: spillDir2, strictDirs: [cacheDir2, spillDir2] };
   }
-  const geminiHome = getEnvValue(env, "GEMINI_HOME", platform)?.trim();
-  if (geminiHome) {
-    if (hasUnsafeControlChars(geminiHome)) return null;
-    const base2 = path4.resolve(geminiHome);
-    const cacheParent2 = path4.join(base2, "cache");
-    const cacheDir2 = path4.join(cacheParent2, "agy-fast");
-    const spillDir2 = path4.join(cacheDir2, "spills");
-    return { cacheDir: cacheDir2, spillDir: spillDir2, strictDirs: [base2, cacheParent2, cacheDir2, spillDir2] };
-  }
   const home = getPrivateHomeDir(env, platform);
   if (!home || hasUnsafeControlChars(home)) return null;
-  const base = path4.join(path4.resolve(home), ".gemini");
+  const base = path4.join(path4.resolve(home), ".claude");
   const cacheParent = path4.join(base, "cache");
   const cacheDir = path4.join(cacheParent, "agy-fast");
   const spillDir = path4.join(cacheDir, "spills");
@@ -4011,7 +3970,7 @@ async function writePlannedFiles(plans) {
       throw new Error(formatErrorBulletsWithinBytes(
         "Write failed (rollback incomplete; inspect affected files before retrying):",
         [`Original write error: ${message}`, ...rollbackFailures],
-        DEFAULT_INLINE_MAX_BYTES
+        DEFAULT_INLINE_MAX_BYTES2
       ));
     }
     throw new Error(`Write failed (changes rolled back): ${message}`);
@@ -4876,7 +4835,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
     const formatted = formatErrorBulletsWithinBytes(
       "Validation failed (0 files modified):",
       errors,
-      DEFAULT_INLINE_MAX_BYTES - exampleSuffixBytes
+      DEFAULT_INLINE_MAX_BYTES2 - exampleSuffixBytes
     );
     return {
       text: withValidationExample(formatted, TOOL_VALIDATION_EXAMPLES.apply_edits),
@@ -5070,7 +5029,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
       const formatted = formatErrorBulletsWithinBytes(
         prefix,
         errors,
-        DEFAULT_INLINE_MAX_BYTES - exampleSuffixBytes
+        DEFAULT_INLINE_MAX_BYTES2 - exampleSuffixBytes
       );
       return {
         text: withValidationExample(formatted, TOOL_VALIDATION_EXAMPLES.apply_edits),
@@ -5078,7 +5037,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
       };
     }
     return {
-      text: formatErrorBulletsWithinBytes(prefix, errors, DEFAULT_INLINE_MAX_BYTES),
+      text: formatErrorBulletsWithinBytes(prefix, errors, DEFAULT_INLINE_MAX_BYTES2),
       isError: true
     };
   }
@@ -5087,7 +5046,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
       await commitPlannedWrites(plans);
     } catch (err) {
       return {
-        text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), DEFAULT_INLINE_MAX_BYTES),
+        text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), DEFAULT_INLINE_MAX_BYTES2),
         isError: true
       };
     }
@@ -5116,7 +5075,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
         noOpCount,
         dryRun: Boolean(input.dryRun),
         verifySkipped: Boolean(!input.dryRun && validatedVerify),
-        maxBytes: DEFAULT_INLINE_MAX_BYTES
+        maxBytes: DEFAULT_INLINE_MAX_BYTES2
       }),
       isError: true
     };
@@ -5155,14 +5114,14 @@ ${summaryLines.join("\n")}`;
     const minApplied = `${verifyScopedHeader} (${formatAppliedSummaryCompact(summaryLines.length, noOpCount, false)}; list omitted to preserve verify diagnostics)`;
     const reservedForApplied = status === "PASS" ? Math.min(
       Buffer.byteLength(appliedFull, "utf8"),
-      DEFAULT_INLINE_MAX_BYTES - 512
+      DEFAULT_INLINE_MAX_BYTES2 - 512
     ) : Math.min(
       Buffer.byteLength(verifyAppliedFull, "utf8"),
       Buffer.byteLength(minApplied, "utf8")
     );
     const maxVerifyBodyBytes = Math.max(
       256,
-      DEFAULT_INLINE_MAX_BYTES - reservedForApplied - Buffer.byteLength(verifyPrefix, "utf8")
+      DEFAULT_INLINE_MAX_BYTES2 - reservedForApplied - Buffer.byteLength(verifyPrefix, "utf8")
     );
     const renderVerifyResponse = (bodyCharLimit, bodyByteLimit, totalByteLimit) => {
       let targetChars = Math.min(bodyCharLimit, bodyByteLimit);
@@ -5211,7 +5170,7 @@ ${summaryLines.join("\n")}`;
     const initialVerify = renderVerifyResponse(
       maxVerifyChars,
       maxVerifyBodyBytes,
-      DEFAULT_INLINE_MAX_BYTES
+      DEFAULT_INLINE_MAX_BYTES2
     );
     let finalText = initialVerify.text;
     let appliedSection = initialVerify.appliedSection;
@@ -5228,8 +5187,8 @@ ${rawVerifyBody}
       const reservation = reserveSpill({
         tool: "apply_edits",
         rawContent: rawVerifySpill,
-        totalMaxChars: Math.min(maxVerifyChars, DEFAULT_INLINE_MAX_BYTES),
-        totalMaxBytes: DEFAULT_INLINE_MAX_BYTES,
+        totalMaxChars: Math.min(maxVerifyChars, DEFAULT_INLINE_MAX_BYTES2),
+        totalMaxBytes: DEFAULT_INLINE_MAX_BYTES2,
         availableBodyChars: maxVerifyChars,
         availableBodyBytes: maxVerifyBodyBytes,
         minBodyChars: 240,
@@ -5241,10 +5200,10 @@ ${rawVerifyBody}
           const reduced = renderVerifyResponse(
             maxVerifyChars - reservation.footerChars,
             maxVerifyBodyBytes - reservation.footerBytes,
-            DEFAULT_INLINE_MAX_BYTES - reservation.footerBytes
+            DEFAULT_INLINE_MAX_BYTES2 - reservation.footerBytes
           );
           const withFooter = `${reduced.text}${footer}`;
-          if (Buffer.byteLength(withFooter, "utf8") <= DEFAULT_INLINE_MAX_BYTES) {
+          if (Buffer.byteLength(withFooter, "utf8") <= DEFAULT_INLINE_MAX_BYTES2) {
             finalText = reduced.text;
             spillFooter = footer;
             appliedSection = reduced.appliedSection;
@@ -5255,7 +5214,7 @@ ${rawVerifyBody}
     if (includeDiff && status === "PASS" && appliedSection === appliedFull) {
       const diffBlocks = plans.map((p) => p.diffText).filter((d) => Boolean(d));
       if (diffBlocks.length > 0) {
-        const remaining = DEFAULT_INLINE_MAX_BYTES - Buffer.byteLength(finalText, "utf8") - Buffer.byteLength(spillFooter, "utf8") - 2;
+        const remaining = DEFAULT_INLINE_MAX_BYTES2 - Buffer.byteLength(finalText, "utf8") - Buffer.byteLength(spillFooter, "utf8") - 2;
         const packedDiff = packCompactDiffsWithinBudget(diffBlocks, remaining);
         if (packedDiff) {
           finalText = `${finalText}
@@ -5272,8 +5231,8 @@ ${packedDiff}`;
   if (includeDiff) {
     const diffBlocks = plans.map((p) => p.diffText).filter((d) => Boolean(d));
     const appliedBytes = Buffer.byteLength(appliedFull, "utf8");
-    if (diffBlocks.length > 0 && appliedBytes <= DEFAULT_INLINE_MAX_BYTES) {
-      const remaining = DEFAULT_INLINE_MAX_BYTES - appliedBytes - 2;
+    if (diffBlocks.length > 0 && appliedBytes <= DEFAULT_INLINE_MAX_BYTES2) {
+      const remaining = DEFAULT_INLINE_MAX_BYTES2 - appliedBytes - 2;
       const packedDiff = packCompactDiffsWithinBudget(diffBlocks, remaining);
       if (packedDiff) {
         return {
@@ -5286,7 +5245,7 @@ ${packedDiff}`,
     }
   }
   return {
-    text: truncateWithByteNotice(appliedFull, DEFAULT_INLINE_MAX_BYTES),
+    text: truncateWithByteNotice(appliedFull, DEFAULT_INLINE_MAX_BYTES2),
     isError: false
   };
 }
@@ -7366,8 +7325,8 @@ async function runBatchSearch(input, options = {}) {
   } catch {
     return { text: `Error: cwd does not exist: ${baseCwd}`, isError: true };
   }
-  const maxChars = clampInt(input.maxChars, 500, DEFAULT_INLINE_MAX_BYTES, 8500);
-  const maxBytes = DEFAULT_INLINE_MAX_BYTES;
+  const maxChars = clampInt(input.maxChars, 500, DEFAULT_INLINE_MAX_BYTES2, 8500);
+  const maxBytes = DEFAULT_INLINE_MAX_BYTES2;
   const needsTextSearch = queries.some(
     (q) => q.type === "text" || q.type === "regex"
   );
@@ -10004,8 +9963,8 @@ function formatNestedOmissionFooter(omittedNested, compact = false) {
 function pickTopLevelOmissionFooter(omittedTop, minStart, maxEnd, hasOmittedNested, availChars, availBytes) {
   const candidates = [
     hasOmittedNested ? `
-... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted, plus nested; use batch_search or read_file)` : `
-... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted; use batch_search or read_file)`,
+... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted, plus nested; use batch_search or Read)` : `
+... (+${omittedTop} more top-level symbols in L${minStart}-L${maxEnd} omitted; use batch_search or Read)`,
     `
 ... (+${omittedTop} more in L${minStart}-L${maxEnd} omitted)`,
     `
@@ -10132,8 +10091,8 @@ ${ordered.map((idx) => items[idx].line).join("\n")}${footer}`;
       const remBytes = byteBudget - (usedBytes + item.bytes);
       const candFooter = tier === "full" ? (() => {
         const full = nestedTotalCount > 0 ? `
-... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]}-L${suffixMaxEnd[k + 1]} omitted, plus nested; use batch_search or read_file)` : `
-... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]}-L${suffixMaxEnd[k + 1]} omitted; use batch_search or read_file)`;
+... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]}-L${suffixMaxEnd[k + 1]} omitted, plus nested; use batch_search or Read)` : `
+... (+${nextOmitted} more top-level symbols in L${suffixMinStart[k + 1]}-L${suffixMaxEnd[k + 1]} omitted; use batch_search or Read)`;
         return full.length <= remChars && Buffer.byteLength(full, "utf8") <= remBytes ? full : null;
       })() : pickTopLevelOmissionFooter(
         nextOmitted,
@@ -10386,8 +10345,8 @@ async function runReadSlices(input) {
   }
   const baseCwd = resolvePath(input.cwd || process.cwd());
   const rawMaxChars = Number(input.maxChars ?? 8500);
-  const maxChars = Number.isFinite(rawMaxChars) ? Math.max(1e3, Math.min(DEFAULT_INLINE_MAX_BYTES, Math.trunc(rawMaxChars))) : 8500;
-  const maxBytes = DEFAULT_INLINE_MAX_BYTES;
+  const maxChars = Number.isFinite(rawMaxChars) ? Math.max(1e3, Math.min(DEFAULT_INLINE_MAX_BYTES2, Math.trunc(rawMaxChars))) : 8500;
+  const maxBytes = DEFAULT_INLINE_MAX_BYTES2;
   const fileCache = /* @__PURE__ */ new Map();
   async function loadLines(absPath) {
     const cached = fileCache.get(absPath);
@@ -10809,8 +10768,8 @@ async function runChecks(input, budgetMs = MCP_CALL_BUDGET_SEC * 1e3) {
   const concurrency = clampInt2(input.concurrency, 1, 8, 4);
   const defaultTimeoutSec = clampInt2(input.timeoutSec, 1, MCP_CALL_BUDGET_SEC, 60);
   const outputMode = input.outputMode === "full" ? "full" : "compact";
-  const maxChars = clampInt2(input.maxChars, 500, DEFAULT_INLINE_MAX_BYTES, 8e3);
-  const maxBytes = DEFAULT_INLINE_MAX_BYTES;
+  const maxChars = clampInt2(input.maxChars, 500, DEFAULT_INLINE_MAX_BYTES2, 8e3);
+  const maxBytes = DEFAULT_INLINE_MAX_BYTES2;
   const normalized = [];
   for (let i = 0; i < rawCommands.length; i++) {
     const raw = rawCommands[i];
@@ -12135,9 +12094,9 @@ function shouldCliExitNonZero(tool, result) {
 }
 
 // src/mcp-server-core.ts
-import fs9 from "node:fs";
-import os6 from "node:os";
-import path10 from "node:path";
+import fs8 from "node:fs";
+import os5 from "node:os";
+import path9 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/protocol/mcp.ts
@@ -12783,295 +12742,9 @@ ${serialized}`);
   }
 };
 
-// src/utils/host-compat.ts
-import fs7 from "node:fs";
-import os5 from "node:os";
-import path8 from "node:path";
-var HOST_COMPAT_RULES = [
-  {
-    id: "agy-cli-1.5-call-mcp-tool-empty-edits",
-    surface: "cli",
-    minVersion: "1.5.0",
-    // Antigravity CLI >= 1.5.8 supports `"eager": true` in mcp_config.json,
-    // which registers typed native mcp_agy-fast_fast_* tools and bypasses
-    // lazy call_mcp_tool altogether (keeping token-saving native array edits).
-    // Pre-eager CLI 1.5.0-1.5.7 keeps the JSON-string workaround automatically;
-    // any lazy/custom setup can still opt in via AGY_FAST_EDITS_FORMAT=string.
-    maxVersionExclusive: "1.5.8",
-    editsFormat: "string",
-    reason: "Pre-eager Antigravity CLI 1.5.0-1.5.7 loads tools lazily via call_mcp_tool where long native edits arrays can drop to []; JSON array string avoids payload loss"
-  }
-];
-function parseHostSemverParts(raw) {
-  const m = /(?:^|[^0-9.])v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:-([0-9A-Za-z.-]+))?(?:$|[^0-9.])/.exec(
-    raw.trim()
-  );
-  if (!m) return null;
-  const major = Number.parseInt(m[1], 10);
-  const minor = Number.parseInt(m[2], 10);
-  const patch = Number.parseInt(m[3], 10);
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch) || major > 999999 || minor > 999999 || patch > 999999) {
-    return null;
-  }
-  return { major, minor, patch, prerelease: m[4] ?? null };
-}
-function formatHostSemverParts(parts) {
-  const base = `${parts.major}.${parts.minor}.${parts.patch}`;
-  return parts.prerelease ? `${base}-${parts.prerelease}` : base;
-}
-function comparePrerelease(a, b) {
-  const aParts = a.split(".");
-  const bParts = b.split(".");
-  const len = Math.max(aParts.length, bParts.length);
-  for (let i = 0; i < len; i++) {
-    const ai = aParts[i];
-    const bi = bParts[i];
-    if (ai === void 0) return -1;
-    if (bi === void 0) return 1;
-    if (ai === bi) continue;
-    const aNum = /^\d+$/.test(ai);
-    const bNum = /^\d+$/.test(bi);
-    if (aNum && bNum) {
-      const diff = Number.parseInt(ai, 10) - Number.parseInt(bi, 10);
-      if (diff !== 0) return diff > 0 ? 1 : -1;
-    } else if (aNum !== bNum) {
-      return aNum ? -1 : 1;
-    } else {
-      return ai < bi ? -1 : 1;
-    }
-  }
-  return 0;
-}
-function compareHostSemver(a, b) {
-  const pa = parseHostSemverParts(a);
-  const pb = parseHostSemverParts(b);
-  if (!pa || !pb) return a.localeCompare(b);
-  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
-  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
-  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
-  if (pa.prerelease === pb.prerelease) return 0;
-  if (pa.prerelease === null) return 1;
-  if (pb.prerelease === null) return -1;
-  return comparePrerelease(pa.prerelease, pb.prerelease);
-}
-function parseEditsFormatMode(raw) {
-  if (typeof raw !== "string") return null;
-  const v = raw.trim().toLowerCase();
-  if (v === "auto" || v === "array" || v === "string") return v;
-  return null;
-}
-function parseHostOverride(raw) {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return null;
-  const m = /^(cli|desktop|app|antigravity|ide|unknown)(?:[@\-/\s](.+))?$/.exec(trimmed);
-  if (!m) return null;
-  const surface = m[1] === "app" || m[1] === "antigravity" ? "desktop" : m[1];
-  if (m[2] !== void 0) {
-    const parts = parseHostSemverParts(m[2]);
-    if (!parts) return null;
-    return { surface, version: formatHostSemverParts(parts) };
-  }
-  return { surface, version: null };
-}
-var EXPLICIT_THIRD_PARTY_CLIENT_RE = /^(?:claude(?:[-_\s]|$)|cursor(?:[-_\s]|$)|windsurf(?:[-_\s]|$)|vscode(?:[-_\s]|$)|visual[\s_-]+studio[\s_-]+code|codex(?:[-_\s]|$)|zed(?:[-_\s]|$)|cline(?:[-_\s]|$)|roo[-_\s]?code|continue(?:[-_\s]|$)|opencode(?:[-_\s]|$)|aider(?:[-_\s]|$)|goose(?:[-_\s]|$)|jetbrains(?:[-_\s]|$)|neovim(?:[-_\s]|$)|nvim(?:[-_\s]|$)|emacs(?:[-_\s]|$)|mcp[-_\s]?inspector(?:[-_\s]|$))/i;
-function isExplicitThirdPartyClient(rawName) {
-  if (typeof rawName !== "string") return false;
-  return EXPLICIT_THIRD_PARTY_CLIENT_RE.test(rawName.trim());
-}
-function parseSurfaceFromClientName(rawName) {
-  if (typeof rawName !== "string") return null;
-  const s = rawName.trim().toLowerCase();
-  if (!s || s.startsWith("agy-fast")) return null;
-  if (/^(?:google[-_\s]?)?antigravity[-_\s]?cli$/.test(s) || /^agy(?:[-_\s]?cli)?$/.test(s)) {
-    return "cli";
-  }
-  if (/^(?:google[-_\s]?)?antigravity[-_\s]?ide$/.test(s)) {
-    return "ide";
-  }
-  if (/^(?:google[-_\s]?)?antigravity(?:[-_\s]?(?:2\.0|app|desktop))?$/.test(s)) {
-    return "desktop";
-  }
-  return null;
-}
-function parseLsVersion(raw) {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parts = parseHostSemverParts(trimmed);
-  const version = parts ? formatHostSemverParts(parts) : null;
-  if (/^(?:antigravity[-_\s]?)?cli(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "cli", version };
-  }
-  if (/^(?:antigravity[-_\s]?)?ide(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "ide", version };
-  }
-  if (/^(?:antigravity[-_\s]?)?(?:desktop|app)(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "desktop", version };
-  }
-  if (/^antigravity(?:[-_/@\s]|$)/i.test(trimmed)) {
-    return { surface: "desktop", version };
-  }
-  if (version) {
-    return { surface: null, version };
-  }
-  return null;
-}
-function parseSurfaceFromPath(rawPath, allowTrailingAppDir = false) {
-  if (typeof rawPath !== "string" || !rawPath.trim()) return null;
-  const segs = rawPath.trim().replace(/\\/g, "/").split("/").filter(Boolean).map((s) => s.toLowerCase());
-  for (let i = 0; i < segs.length - 1; i++) {
-    if (segs[i] !== ".gemini") continue;
-    const next = segs[i + 1];
-    if (next === "antigravity-cli") return "cli";
-    if (next === "antigravity-ide") return "ide";
-    if (next === "antigravity") return "desktop";
-  }
-  if (allowTrailingAppDir && segs.length > 0) {
-    const tail = segs[segs.length - 1];
-    if (tail === "antigravity-cli") return "cli";
-    if (tail === "antigravity-ide") return "ide";
-    if (tail === "antigravity") return "desktop";
-  }
-  return null;
-}
-function detectHostIdentity(signals = {}) {
-  const env = signals.env ?? process.env;
-  const rawClientName = typeof signals.clientInfo?.name === "string" && signals.clientInfo.name.trim() ? signals.clientInfo.name.trim() : void 0;
-  const rawClientVersion = typeof signals.clientInfo?.version === "string" && signals.clientInfo.version.trim() ? signals.clientInfo.version.trim() : void 0;
-  const modelName = typeof signals.modelName === "string" && signals.modelName.trim() ? signals.modelName.trim() : void 0;
-  const override = parseHostOverride(env.AGY_FAST_HOST);
-  if (override) {
-    return {
-      surface: override.surface,
-      version: override.version,
-      source: "override",
-      rawClientName,
-      rawClientVersion,
-      modelName
-    };
-  }
-  if (isExplicitThirdPartyClient(rawClientName)) {
-    return {
-      surface: "unknown",
-      version: null,
-      source: "mcp:client-info",
-      rawClientName,
-      rawClientVersion,
-      modelName
-    };
-  }
-  const clientSurface = parseSurfaceFromClientName(rawClientName);
-  const clientVerParts = clientSurface && rawClientVersion ? parseHostSemverParts(rawClientVersion) : null;
-  const clientVersion = clientVerParts ? formatHostSemverParts(clientVerParts) : null;
-  const hookSurface = parseSurfaceFromPath(signals.transcriptPath) ?? parseSurfaceFromPath(signals.artifactDirectoryPath);
-  const lsInfo = parseLsVersion(env.ANTIGRAVITY_LS_VERSION);
-  const appDataSurface = parseSurfaceFromPath(env.ANTIGRAVITY_APP_DATA_DIR, true);
-  let surface = "unknown";
-  let source = "unknown";
-  if (clientSurface) {
-    surface = clientSurface;
-    source = "mcp:client-info";
-  } else if (hookSurface) {
-    surface = hookSurface;
-    source = "hook:path";
-  } else if (lsInfo?.surface) {
-    surface = lsInfo.surface;
-    source = "env:ls-version";
-  } else if (appDataSurface) {
-    surface = appDataSurface;
-    source = "env:app-data-dir";
-  }
-  let version = null;
-  if (clientSurface === surface && clientVersion) {
-    version = clientVersion;
-  } else if (surface !== "unknown" && lsInfo?.version && (lsInfo.surface === null || lsInfo.surface === surface)) {
-    version = lsInfo.version;
-  }
-  return {
-    surface,
-    version,
-    source,
-    rawClientName,
-    rawClientVersion,
-    modelName
-  };
-}
-function ruleMatchesIdentity(rule, identity) {
-  if (rule.surface !== identity.surface) return false;
-  if (rule.minVersion !== void 0 || rule.maxVersionExclusive !== void 0) {
-    if (!identity.version) return false;
-    if (rule.minVersion !== void 0 && compareHostSemver(identity.version, rule.minVersion) < 0) {
-      return false;
-    }
-    if (rule.maxVersionExclusive !== void 0 && compareHostSemver(identity.version, rule.maxVersionExclusive) >= 0) {
-      return false;
-    }
-  }
-  return true;
-}
-function resolveHostCompat(signals = {}, rules = HOST_COMPAT_RULES) {
-  const env = signals.env ?? process.env;
-  const identity = detectHostIdentity(signals);
-  let ruleEditsFormat;
-  let callBudgetSec = MCP_CALL_BUDGET_SEC;
-  let inlineMaxBytes = DEFAULT_INLINE_MAX_BYTES;
-  const matchedRuleIds = [];
-  const reasons = [];
-  for (const rule of rules) {
-    if (!ruleMatchesIdentity(rule, identity)) continue;
-    matchedRuleIds.push(rule.id);
-    if (rule.editsFormat !== void 0) ruleEditsFormat = rule.editsFormat;
-    if (rule.callBudgetSec !== void 0) callBudgetSec = rule.callBudgetSec;
-    if (rule.inlineMaxBytes !== void 0) inlineMaxBytes = rule.inlineMaxBytes;
-    if (rule.reason) reasons.push(rule.reason);
-  }
-  const envMode = parseEditsFormatMode(env.AGY_FAST_EDITS_FORMAT);
-  const cfgMode = parseEditsFormatMode(signals.configEditsFormat);
-  let editsFormat = "array";
-  let editsFormatSource = "token-saving-default";
-  let reason = reasons[0] ?? "Defaulting to native array edits for lower output token usage (~2.6-3.3x cheaper than double-escaped JSON strings)";
-  if (envMode === "array" || envMode === "string") {
-    editsFormat = envMode;
-    editsFormatSource = "env-override";
-    reason = `Forced by AGY_FAST_EDITS_FORMAT=${envMode}`;
-  } else if (envMode !== "auto" && (cfgMode === "array" || cfgMode === "string")) {
-    editsFormat = cfgMode;
-    editsFormatSource = "config-override";
-    reason = `Configured in agy-fast config.json (editsFormat=${cfgMode})`;
-  } else if (ruleEditsFormat !== void 0) {
-    editsFormat = ruleEditsFormat;
-    editsFormatSource = "compat-rule";
-  }
-  return {
-    identity,
-    editsFormat,
-    editsFormatSource,
-    callBudgetSec,
-    inlineMaxBytes,
-    matchedRuleIds,
-    reason
-  };
-}
-function getConfigPath(env = process.env) {
-  const custom = env.AGY_FAST_CACHE_DIR?.trim();
-  const home = process.platform === "win32" ? env.USERPROFILE || env.HOME || os5.homedir() : env.HOME || env.USERPROFILE || os5.homedir();
-  const cacheDir = custom ? path8.resolve(custom) : path8.join(home, ".gemini", "cache", "agy-fast");
-  return path8.join(cacheDir, "config.json");
-}
-function readSavedEditsFormatSync(env = process.env) {
-  try {
-    const raw = fs7.readFileSync(getConfigPath(env), "utf8");
-    const parsed = JSON.parse(raw);
-    return parseEditsFormatMode(parsed?.editsFormat) ?? void 0;
-  } catch {
-    return void 0;
-  }
-}
-
 // src/utils/session-workspace.ts
-import fs8 from "node:fs";
-import path9 from "node:path";
+import fs7 from "node:fs";
+import path8 from "node:path";
 
 // src/utils/snapshot.ts
 var SNAPSHOT_COLLAPSE_DIRS = /* @__PURE__ */ new Set([
@@ -13110,12 +12783,12 @@ var MANIFEST_SKIP_SUBDIRS_LOWER = new Set(
 
 // src/utils/session-workspace.ts
 function isFullAbsolutePath(dirPath) {
-  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dirPath) : path9.isAbsolute(dirPath);
+  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dirPath) : path8.isAbsolute(dirPath);
 }
 function canonicalizeDirSync(dirPath) {
-  const resolved = path9.resolve(dirPath);
+  const resolved = path8.resolve(dirPath);
   try {
-    return typeof fs8.realpathSync.native === "function" ? fs8.realpathSync.native(resolved) : fs8.realpathSync(resolved);
+    return typeof fs7.realpathSync.native === "function" ? fs7.realpathSync.native(resolved) : fs7.realpathSync(resolved);
   } catch {
     return resolved;
   }
@@ -13124,47 +12797,39 @@ function isSameOrSubdir(candidate, root) {
   const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
   const normCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
   const normRoot = caseInsensitive ? root.toLowerCase() : root;
-  const rel = path9.relative(normRoot, normCandidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path9.sep}`) && !path9.isAbsolute(rel);
+  const rel = path8.relative(normRoot, normCandidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path8.sep}`) && !path8.isAbsolute(rel);
 }
-function isInstalledPluginPath(dirPath, env = process.env) {
-  const posix = dirPath.replace(/\\/g, "/");
-  if (/(?:^|\/)(?:\.gemini\/(?:config\/|antigravity[^/]*\/)?plugins|\.agents\/plugins)\/[^/]+(?:\/|$)/i.test(
-    posix
-  )) {
-    return true;
-  }
-  return isClaudeCodeHost(env) && /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(posix);
+function isInstalledPluginPath(dirPath) {
+  return /(?:^|\/)\.claude\/plugins\/[^/]+(?:\/|$)/i.test(dirPath.replace(/\\/g, "/"));
 }
 function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.env, options = {}) {
   const allowLinkedDevCheckout = options.allowLinkedDevCheckout === true;
-  const resolvedCandidate = path9.resolve(candidateDir);
+  const resolvedCandidate = path8.resolve(candidateDir);
   const canonCandidate = canonicalizeDirSync(resolvedCandidate);
-  const envRoots = [env.PLUGIN_ROOT, env.AGY_PLUGIN_ROOT];
-  if (isClaudeCodeHost(env)) envRoots.push(env.CLAUDE_PLUGIN_ROOT);
-  for (const envRoot of envRoots) {
+  for (const envRoot of [env.CLAUDE_PLUGIN_ROOT]) {
     if (typeof envRoot === "string" && envRoot.trim()) {
       const trimmedEnvRoot = envRoot.trim();
-      const resolvedEnvRoot = path9.resolve(trimmedEnvRoot);
+      const resolvedEnvRoot = path8.resolve(trimmedEnvRoot);
       const canonEnvRoot = canonicalizeDirSync(resolvedEnvRoot);
       if (isSameOrSubdir(canonCandidate, canonEnvRoot)) {
         if (!allowLinkedDevCheckout) {
           return trimmedEnvRoot;
         }
-        const isDevCheckout = fs8.existsSync(
-          path9.join(canonEnvRoot, "src", "mcp-server.ts")
+        const isDevCheckout = fs7.existsSync(
+          path8.join(canonEnvRoot, "src", "mcp-server.ts")
         );
-        if (!isDevCheckout || isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) || isInstalledPluginPath(resolvedCandidate, env)) {
+        if (!isDevCheckout || isSameOrSubdir(resolvedCandidate, resolvedEnvRoot) || isInstalledPluginPath(resolvedCandidate)) {
           return trimmedEnvRoot;
         }
       }
     }
   }
-  const resolvedScriptRoot = path9.resolve(scriptPluginRoot);
+  const resolvedScriptRoot = path8.resolve(scriptPluginRoot);
   const canonScriptRoot = canonicalizeDirSync(resolvedScriptRoot);
   if (isSameOrSubdir(canonCandidate, canonScriptRoot)) {
-    const isRuntimeOnlyInstall = fs8.existsSync(path9.join(canonScriptRoot, "plugin.json")) && !fs8.existsSync(path9.join(canonScriptRoot, "src", "mcp-server.ts"));
-    if (isInstalledPluginPath(resolvedCandidate, env) || isInstalledPluginPath(canonScriptRoot, env) || isRuntimeOnlyInstall) {
+    const isRuntimeOnlyInstall = fs7.existsSync(path8.join(canonScriptRoot, ".claude-plugin", "plugin.json")) && !fs7.existsSync(path8.join(canonScriptRoot, "src", "mcp-server.ts"));
+    if (isInstalledPluginPath(resolvedCandidate) || isInstalledPluginPath(canonScriptRoot) || isRuntimeOnlyInstall) {
       return scriptPluginRoot;
     }
   }
@@ -13172,9 +12837,9 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = "0.3.9";
-var DEFAULT_PLUGIN_ROOT = path10.resolve(
-  path10.dirname(fileURLToPath2(import.meta.url)),
+var SERVER_VERSION = "0.4.0";
+var DEFAULT_PLUGIN_ROOT = path9.resolve(
+  path9.dirname(fileURLToPath2(import.meta.url)),
   ".."
 );
 var ALL_MCP_TOOLS = [
@@ -13374,14 +13039,14 @@ function isSameDir(a, b) {
 }
 function detectNonWorkspaceCwd(env, currentCwd) {
   const canonCwd = canonicalizeDirSync(currentCwd);
-  if (path10.parse(canonCwd).root === canonCwd) {
+  if (path9.parse(canonCwd).root === canonCwd) {
     return { dir: canonCwd, place: "the filesystem root" };
   }
   const driveHome = process.platform === "win32" && typeof env.HOMEDRIVE === "string" && typeof env.HOMEPATH === "string" && env.HOMEDRIVE.trim() && env.HOMEPATH.trim() ? `${env.HOMEDRIVE.trim()}${env.HOMEPATH.trim()}` : "";
   const homes = [env.HOME, env.USERPROFILE, driveHome].map((h) => typeof h === "string" ? h.trim() : "").filter((h) => h && isFullAbsolutePath(h));
   if (homes.length === 0 && env === process.env) {
     try {
-      const osHome = os6.homedir();
+      const osHome = os5.homedir();
       if (isFullAbsolutePath(osHome)) homes.push(osHome);
     } catch {
     }
@@ -13422,16 +13087,16 @@ function extractLineRangePathPrefix(spec) {
   return trimmed.slice(0, colonIdx).trim();
 }
 function nearestExistingDirSync(targetPath) {
-  let cur = path10.resolve(targetPath);
+  let cur = path9.resolve(targetPath);
   for (let depth = 0; depth < 32; depth++) {
     try {
-      const st = fs9.statSync(cur);
+      const st = fs8.statSync(cur);
       if (st.isDirectory()) return cur;
-      const parent = path10.dirname(cur);
+      const parent = path9.dirname(cur);
       if (parent === cur) return null;
       cur = parent;
     } catch {
-      const parent = path10.dirname(cur);
+      const parent = path9.dirname(cur);
       if (parent === cur) return null;
       cur = parent;
     }
@@ -13519,12 +13184,8 @@ function inferCwdFromExplicitAbsoluteTargets(toolName, args) {
   }
   return null;
 }
-function buildApplyEditsToolDefinition(compat, terms) {
-  const preferStringEdits = compat.editsFormat === "string";
-  const editsSchema = preferStringEdits ? {
-    type: "string",
-    description: 'JSON array string (1-50 files): [{"path","hunks"?:[{"target","replacement","startLine"?,"endLine"?,"replaceAll"?}],"create"?,"overwrite"?}]. Exact target in 1-based window (all if replaceAll). Nonempty hunks XOR full-file create. overwrite allows replacing via create. Native arrays also work, but call_mcp_tool can turn long ones into [].'
-  } : {
+function buildApplyEditsToolDefinition(terms) {
+  const editsSchema = {
     type: "array",
     minItems: 1,
     maxItems: 50,
@@ -13555,7 +13216,7 @@ function buildApplyEditsToolDefinition(compat, terms) {
   const baseDesc = `Atomic multi-file edits. One edits entry per file; copy exact current target text. Omit line bounds for a unique target; 1-based bounds. bestEffort writes valid files per file. dryRun validates only. verify cmd in cwd after writes (60s/4000 chars, ${MCP_CALL_BUDGET_SEC}s max). diff shows +-2 lines. ${terms.inlineMaxBytes}B UTF-8 max. ${terms.cwdNote}.`;
   return {
     name: "apply_edits",
-    description: preferStringEdits ? baseDesc : `${baseDesc} Use create XOR hunks; overwrite replaces files; replaceAll covers scope.`,
+    description: `${baseDesc} Use create XOR hunks; overwrite replaces files; replaceAll covers scope.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -13584,7 +13245,6 @@ function createAgyFastServer(options = {}) {
   const env = options.env ?? process.env;
   const getProcessCwd = options.processCwd ?? (() => process.cwd());
   const scriptPluginRoot = options.pluginRoot ?? DEFAULT_PLUGIN_ROOT;
-  const savedEditsFormat = options.configEditsFormat ?? readSavedEditsFormatSync(env);
   const selectedTools = options.tools !== void 0 ? normalizeProvidedTools(options.tools) : void 0;
   const shouldRegister = (name) => !selectedTools || selectedTools.has(name);
   const schemaCompat = options.schemaCompat ?? parseSchemaCompatMode(env.AGY_FAST_SCHEMA_COMPAT) ?? "standard";
@@ -13594,10 +13254,6 @@ function createAgyFastServer(options = {}) {
     const shaped = schemaCompat === "minimal" ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) } : def;
     return alwaysLoad.has(def.name) ? { ...shaped, _meta: { ...shaped._meta, [ALWAYS_LOAD_META_KEY]: true } } : shaped;
   };
-  let hostCompat = resolveHostCompat({
-    env,
-    configEditsFormat: savedEditsFormat
-  });
   let defaultCwd;
   const resolveToolArgs = (toolName, args) => {
     if (args.cwd !== void 0 && args.cwd !== null && typeof args.cwd !== "string") {
@@ -13652,11 +13308,11 @@ function createAgyFastServer(options = {}) {
         value: { ...args, cwd: void 0 }
       };
     }
-    if (!path10.isAbsolute(rawCwd) && !isHomePath) {
+    if (!path9.isAbsolute(rawCwd) && !isHomePath) {
       if (defaultCwd) {
         return {
           ok: true,
-          value: { ...args, cwd: path10.resolve(defaultCwd, rawCwd) }
+          value: { ...args, cwd: path9.resolve(defaultCwd, rawCwd) }
         };
       }
       const pluginFallbackDir = detectPluginInstallCwd(
@@ -13683,14 +13339,7 @@ function createAgyFastServer(options = {}) {
   const server = new McpStdioServer({
     name: "agy-fast",
     version: SERVER_VERSION,
-    instructions: terms.claudeCode ? claudeCodeServerInstructions(terms) : void 0,
-    onInitialize: ({ clientInfo }) => {
-      hostCompat = resolveHostCompat({
-        clientInfo,
-        env,
-        configEditsFormat: savedEditsFormat
-      });
-    },
+    instructions: serverInstructions(terms),
     shouldRequestRoots: (_toolName, args) => {
       const rawCwd = args.cwd;
       if (rawCwd !== void 0 && rawCwd !== null && typeof rawCwd !== "string") {
@@ -13699,12 +13348,12 @@ function createAgyFastServer(options = {}) {
       if (typeof rawCwd !== "string" || !rawCwd.trim()) return true;
       const trimmed = rawCwd.trim();
       const isHome = trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\");
-      return !path10.isAbsolute(trimmed) && !isHome;
+      return !path9.isAbsolute(trimmed) && !isHome;
     },
     onWorkspaceRoots: (paths) => {
       for (const candidate of paths) {
         try {
-          if (fs9.statSync(candidate).isDirectory()) {
+          if (fs8.statSync(candidate).isDirectory()) {
             defaultCwd = candidate;
             return;
           }
@@ -13717,7 +13366,7 @@ function createAgyFastServer(options = {}) {
     server.registerTool(
       applySchemaCompat({
         name: "batch_search",
-        description: `Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git; type default regex (as Grep). ${terms.cwdNote}. path rel/abs file/dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (${terms.inlineMaxBytes}B UTF-8 max); glob sortBy=path (mtime newest).`,
+        description: `Parallel search: literal text, regex, fuzzy paths, glob (*/{a,b}, no |), read-only git; type default regex. ${terms.cwdNote}. path: file or dir; glob filters text/regex; fileType lang/ext (text/regex/fuzzy). multiline spans lines (dot too); count/file=lines or multiline occurrences. Defaults: outputMode=content, caseSensitive=true, contextLines=0, maxResults=40, maxChars=8500 (${terms.inlineMaxBytes}B UTF-8 max); glob sortBy=path (mtime newest).`,
         inputSchema: {
           type: "object",
           properties: {
@@ -13764,7 +13413,7 @@ function createAgyFastServer(options = {}) {
   }
   if (shouldRegister("apply_edits")) {
     server.registerTool(
-      () => applySchemaCompat(buildApplyEditsToolDefinition(hostCompat, terms)),
+      () => applySchemaCompat(buildApplyEditsToolDefinition(terms)),
       async (args) => {
         const resolved = resolveToolArgs("apply_edits", args);
         if (!resolved.ok) return { text: resolved.error, isError: true };
@@ -13854,7 +13503,7 @@ function createAgyFastServer(options = {}) {
     server.registerTool(
       applySchemaCompat({
         name: "run_checks",
-        description: `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer ${terms.shell}). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (${terms.claudeCode ? "" : "agy drops results at 180s; "}commands that cannot start are marked not run). ${terms.cwdNote}; command.cwd overrides; name is label. maxChars default 8000; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
+        description: `Batch >=2 independent non-interactive shell commands concurrently (for 1 lightweight command, prefer ${terms.shell}). outputMode 'compact' (default) keeps 1-line pass summary + failures; 'full' keeps all passing stdout. concurrency default 4. Per-cmd timeoutSec default 60; shared ${MCP_CALL_BUDGET_SEC}s budget (commands that cannot start are marked not run). ${terms.cwdNote}; command.cwd overrides; name is label. maxChars default 8000; ${terms.inlineMaxBytes} UTF-8 bytes total.`,
         inputSchema: {
           type: "object",
           properties: {

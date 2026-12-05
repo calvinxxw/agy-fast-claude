@@ -7,7 +7,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { runAgyFastCli, shouldCliExitNonZero } from "../src/cli-runner.js";
 
-const MCP_SERVER_SCRIPT = path.resolve(process.cwd(), "dist", "mcp-server.mjs");
+const MCP_SERVER_SCRIPT = path.resolve(process.cwd(), "claude-plugin", "dist", "mcp-server.mjs");
 
 function runCliSubprocess(
   args: string[],
