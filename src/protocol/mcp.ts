@@ -5,6 +5,8 @@ export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Host hints, e.g. Claude Code's `anthropic/alwaysLoad`. */
+  _meta?: Record<string, unknown>;
 }
 
 export type McpToolDefinitionProvider =

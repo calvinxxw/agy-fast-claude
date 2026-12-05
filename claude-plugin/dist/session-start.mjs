@@ -21,6 +21,7 @@ function isClaudeCodeHost(env = process.env, argv = process.argv) {
   if (hostIdx >= 0 && argv[hostIdx + 1] === CLAUDE_CODE_HOST_AGENT) return true;
   return typeof env.CLAUDE_PLUGIN_ROOT === "string" && env.CLAUDE_PLUGIN_ROOT.trim() !== "";
 }
+var CLAUDE_CODE_ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
 function resolveInlineMaxBytes(env = process.env, argv = process.argv) {
   const raw = env.AGY_FAST_INLINE_MAX_BYTES?.trim();
   if (raw) {

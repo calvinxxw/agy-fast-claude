@@ -44,6 +44,28 @@ export function isClaudeCodeHost(
 }
 
 /**
+ * Tools Claude Code keeps loaded instead of deferring behind ToolSearch. context-mode marks
+ * ctx_execute this way; when agy-fast's tools were all deferred, the model reached for the
+ * always-loaded ctx_execute even to edit files (sed) and run checks, which bypassed both the
+ * Edit journal and run_checks' pass/fail summary. Only the two tools that compete with it stay
+ * loaded; batch_search, quick_outline and read_slices stay deferred (Grep and Read cover single ops).
+ */
+export const CLAUDE_CODE_ALWAYS_LOAD_DEFAULT: readonly string[] = Object.freeze(["apply_edits", "run_checks"]);
+export const ALWAYS_LOAD_META_KEY = "anthropic/alwaysLoad";
+
+/** `AGY_FAST_ALWAYS_LOAD`: a comma list of tool names, or off/none. Claude Code only. */
+export function resolveAlwaysLoadTools(
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+): ReadonlySet<string> {
+  if (!isClaudeCodeHost(env, argv)) return new Set();
+  const raw = env.AGY_FAST_ALWAYS_LOAD?.trim();
+  if (raw === undefined || raw === "") return new Set(CLAUDE_CODE_ALWAYS_LOAD_DEFAULT);
+  if (["off", "none", "0", "false"].includes(raw.toLowerCase())) return new Set();
+  return new Set(raw.split(",").map((s) => s.trim()).filter((s) => s !== ""));
+}
+
+/**
  * Inline response ceiling in UTF-8 bytes. `AGY_FAST_INLINE_MAX_BYTES` wins (clamped to
  * 2000..8800); otherwise 3800 under Claude Code and 8800 elsewhere.
  */
@@ -188,7 +210,8 @@ export const HOST_TERMS: HostTerms = resolveHostTerms();
 /**
  * MCP `instructions` for Claude Code. Claude Code keeps every server's instructions in the
  * system prompt even while the tools themselves are deferred, so this is the one channel that
- * is always visible: it carries the routing, the split with context-mode and each call shape.
+ * is always visible: it carries the routing, the split with context-mode and each call shape
+ * (apply_edits and run_checks are also always loaded, see resolveAlwaysLoadTools).
  * Without it the model only saw context-mode's routing (which never names agy-fast) and had to
  * guess argument shapes for agy-fast's deferred tools.
  */
@@ -196,9 +219,10 @@ export function claudeCodeServerInstructions(terms: HostTerms): string {
   return [
     `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
     "- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:\"<cmd>\"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.",
-    "- >=2 searches in one turn: batch_search {cwd?, queries:[{type:\"text\"|\"regex\"|\"glob\"|\"fuzzy\"|\"git\", pattern, path?, outputMode?:\"files_with_matches\"|\"count\"}]}. One search: Grep.",
+    "- >=2 searches in one turn: batch_search {cwd?, queries:[{pattern, type?:\"regex\"(default)|\"text\"|\"glob\"|\"fuzzy\"|\"git\", path?, outputMode?:\"files_with_matches\"|\"count\"}]}. One search: Grep.",
     `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:[\"path:40-90\"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
-    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}]}; it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
+    "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those edits miss the session's edit record.",
+    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
     `- A \"Full output saved: <path>\" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
     "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project.",
   ].join("\n");

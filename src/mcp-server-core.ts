@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { McpStdioServer, type McpToolDefinition } from "./protocol/mcp.js";
 import { MCP_CALL_BUDGET_SEC } from "./utils/exec-utils.js";
 import {
+  ALWAYS_LOAD_META_KEY,
   claudeCodeServerInstructions,
+  resolveAlwaysLoadTools,
   resolveHostTerms,
   type HostTerms,
 } from "./utils/claude-host.js";
@@ -30,7 +32,7 @@ import {
   isFullAbsolutePath,
 } from "./utils/session-workspace.js";
 
-const SERVER_VERSION = "0.3.8";
+const SERVER_VERSION = "0.3.9";
 const DEFAULT_PLUGIN_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -589,10 +591,14 @@ export function createAgyFastServer(
     "standard";
   // Descriptions, routing instructions and tool output all name this host's own tools.
   const terms = resolveHostTerms(env);
+  const alwaysLoad = resolveAlwaysLoadTools(env);
   const applySchemaCompat = (def: McpToolDefinition): McpToolDefinition => {
-    return schemaCompat === "minimal"
+    const shaped = schemaCompat === "minimal"
       ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) }
       : def;
+    return alwaysLoad.has(def.name)
+      ? { ...shaped, _meta: { ...shaped._meta, [ALWAYS_LOAD_META_KEY]: true } }
+      : shaped;
   };
   let hostCompat = resolveHostCompat({
     env,

@@ -17,6 +17,15 @@ function isClaudeCodeHost(env = process.env, argv = process.argv) {
   if (hostIdx >= 0 && argv[hostIdx + 1] === CLAUDE_CODE_HOST_AGENT) return true;
   return typeof env.CLAUDE_PLUGIN_ROOT === "string" && env.CLAUDE_PLUGIN_ROOT.trim() !== "";
 }
+var CLAUDE_CODE_ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
+var ALWAYS_LOAD_META_KEY = "anthropic/alwaysLoad";
+function resolveAlwaysLoadTools(env = process.env, argv = process.argv) {
+  if (!isClaudeCodeHost(env, argv)) return /* @__PURE__ */ new Set();
+  const raw = env.AGY_FAST_ALWAYS_LOAD?.trim();
+  if (raw === void 0 || raw === "") return new Set(CLAUDE_CODE_ALWAYS_LOAD_DEFAULT);
+  if (["off", "none", "0", "false"].includes(raw.toLowerCase())) return /* @__PURE__ */ new Set();
+  return new Set(raw.split(",").map((s) => s.trim()).filter((s) => s !== ""));
+}
 function resolveInlineMaxBytes(env = process.env, argv = process.argv) {
   const raw = env.AGY_FAST_INLINE_MAX_BYTES?.trim();
   if (raw) {
@@ -93,9 +102,10 @@ function claudeCodeServerInstructions(terms) {
   return [
     `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
     '- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:"<cmd>"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.',
-    '- >=2 searches in one turn: batch_search {cwd?, queries:[{type:"text"|"regex"|"glob"|"fuzzy"|"git", pattern, path?, outputMode?:"files_with_matches"|"count"}]}. One search: Grep.',
+    '- >=2 searches in one turn: batch_search {cwd?, queries:[{pattern, type?:"regex"(default)|"text"|"glob"|"fuzzy"|"git", path?, outputMode?:"files_with_matches"|"count"}]}. One search: Grep.',
     `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:["path:40-90"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
-    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}]}; it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
+    "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those edits miss the session's edit record.",
+    "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
     `- A "Full output saved: <path>" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
     "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project."
   ].join("\n");
@@ -13162,7 +13172,7 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = "0.3.8";
+var SERVER_VERSION = "0.3.9";
 var DEFAULT_PLUGIN_ROOT = path10.resolve(
   path10.dirname(fileURLToPath2(import.meta.url)),
   ".."
@@ -13579,8 +13589,10 @@ function createAgyFastServer(options = {}) {
   const shouldRegister = (name) => !selectedTools || selectedTools.has(name);
   const schemaCompat = options.schemaCompat ?? parseSchemaCompatMode(env.AGY_FAST_SCHEMA_COMPAT) ?? "standard";
   const terms = resolveHostTerms(env);
+  const alwaysLoad = resolveAlwaysLoadTools(env);
   const applySchemaCompat = (def) => {
-    return schemaCompat === "minimal" ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) } : def;
+    const shaped = schemaCompat === "minimal" ? { ...def, inputSchema: sanitizeSchemaToMinimalSubset(def.inputSchema) } : def;
+    return alwaysLoad.has(def.name) ? { ...shaped, _meta: { ...shaped._meta, [ALWAYS_LOAD_META_KEY]: true } } : shaped;
   };
   let hostCompat = resolveHostCompat({
     env,

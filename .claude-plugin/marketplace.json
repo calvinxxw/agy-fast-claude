@@ -10,7 +10,7 @@
       "name": "agy-fast",
       "source": "./claude-plugin",
       "description": "Batched search, atomic multi-hunk edits, outlines and concurrent checks for Claude Code (context-mode compatible).",
-      "version": "0.3.8"
+      "version": "0.3.9"
     }
   ]
 }

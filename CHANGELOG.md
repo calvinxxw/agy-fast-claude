@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-05
+
+### Fixed
+
+- **agy-fast tools lost to context-mode's always-loaded `ctx_execute` under Claude Code**: Claude Code defers MCP tools behind ToolSearch unless a tool's `_meta` sets `anthropic/alwaysLoad`, which context-mode sets on `ctx_execute`. With every agy-fast tool deferred, a live session renamed a function with `sed` and ran lint and test inside one `ctx_execute` call, so the edits never reached the session's edit record. `apply_edits` and `run_checks` now carry `anthropic/alwaysLoad` under Claude Code (`AGY_FAST_ALWAYS_LOAD` = a comma list or `off`); `batch_search`, `quick_outline` and `read_slices` stay deferred.
+- **Server instructions**: say to edit with Edit or `apply_edits` rather than sed inside `ctx_execute` or Bash; give `run_checks`' `timeoutSec` (default 60 s, max 150 s per call); show `batch_search`'s `type` as optional (default `regex`).
+
 ## [0.3.8] - 2026-12-04
 
 ### Fixed

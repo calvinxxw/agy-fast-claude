@@ -10,6 +10,7 @@ import {
   claudeCodeServerInstructions,
   isClaudeCodeHost,
   resolveHostTerms,
+  resolveAlwaysLoadTools,
   resolveInlineMaxBytes,
   resolveSnapshotIncludesGit,
   spillInspectHint,
@@ -154,6 +155,19 @@ describe("claude-host: server instructions", () => {
   });
 });
 
+describe("claude-host: always-loaded tools", () => {
+  it("keeps apply_edits and run_checks loaded under Claude Code only, overridable by env", () => {
+    const claude = { AGY_FAST_HOST_AGENT: "claude-code" };
+    assert.deepEqual([...resolveAlwaysLoadTools(claude, NO_ARGV)].sort(), ["apply_edits", "run_checks"]);
+    assert.equal(resolveAlwaysLoadTools({ AGY_FAST_HOST_AGENT: "antigravity" }, NO_ARGV).size, 0);
+    assert.equal(resolveAlwaysLoadTools({ ...claude, AGY_FAST_ALWAYS_LOAD: "off" }, NO_ARGV).size, 0);
+    assert.deepEqual(
+      [...resolveAlwaysLoadTools({ ...claude, AGY_FAST_ALWAYS_LOAD: " batch_search , run_checks " }, NO_ARGV)],
+      ["batch_search", "run_checks"],
+    );
+  });
+});
+
 function runServer(
   messages: object[],
   env: NodeJS.ProcessEnv,
@@ -241,6 +255,13 @@ describe("claude-host: MCP server under Claude Code", () => {
       const descriptions = (list.tools as Array<{ description: string }>).map((t) => t.description).join("\n");
       assert.doesNotMatch(descriptions, ANTIGRAVITY_ONLY);
       assert.match(descriptions, /3800/);
+      // Claude Code defers MCP tools unless _meta asks otherwise; the two that compete with
+      // context-mode's always-loaded ctx_execute stay loaded.
+      const loaded = (list.tools as Array<{ name: string; _meta?: Record<string, unknown> }>)
+        .filter((t) => t._meta?.["anthropic/alwaysLoad"] === true)
+        .map((t) => t.name)
+        .sort();
+      assert.deepEqual(loaded, ["apply_edits", "run_checks"]);
 
       const call = replies.find((r) => r.id === 3)?.result;
       assert.ok(call, "tools/call reply");
