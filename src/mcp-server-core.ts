@@ -26,7 +26,9 @@ import {
   isFullAbsolutePath,
 } from "./utils/session-workspace.js";
 
-const SERVER_VERSION = "0.4.0";
+// Stamped from package.json by scripts/build.mjs (esbuild define); unbundled test builds see "0.0.0-dev".
+declare const __AGY_FAST_VERSION__: string | undefined;
+const SERVER_VERSION = typeof __AGY_FAST_VERSION__ === "string" ? __AGY_FAST_VERSION__ : "0.0.0-dev";
 const DEFAULT_PLUGIN_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",

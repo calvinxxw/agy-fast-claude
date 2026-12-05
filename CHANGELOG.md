@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-05
+
+### Fixed
+
+- The MCP `initialize` response reported `serverInfo.version` 0.4.0 from a hard-coded constant. The build now stamps package.json's version into the bundle, and the protocol test checks it.
+
 ## [0.4.1] - 2026-12-05
 
 ### Added

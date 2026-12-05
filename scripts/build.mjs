@@ -28,6 +28,8 @@ const entrypoints = [
   },
 ];
 
+const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+
 await fs.mkdir(distDir, { recursive: true });
 for (const entry of entrypoints) {
   await build({
@@ -41,13 +43,14 @@ for (const entry of entrypoints) {
     sourcemap: false,
     legalComments: "none",
     banner: { js: entry.banner },
+    // serverInfo.version in initialize; keeps it in step with the manifests stamped below.
+    define: { __AGY_FAST_VERSION__: JSON.stringify(pkg.version) },
   });
   const stat = await fs.stat(entry.out);
   console.log(`Built ${path.relative(rootDir, entry.out)} (${(stat.size / 1024).toFixed(1)} KB)`);
 }
 
 // Keep the manifest versions in step with package.json.
-const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 for (const rel of [
   path.join("claude-plugin", ".claude-plugin", "plugin.json"),
   path.join(".claude-plugin", "marketplace.json"),

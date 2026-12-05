@@ -201,10 +201,13 @@ describe("MCP Stdio Server end-to-end", () => {
 
     const init = byId.get(1)?.result as {
       protocolVersion: string;
-      serverInfo: { name: string };
+      serverInfo: { name: string; version: string };
     };
     assert.equal(init.protocolVersion, "2025-03-26");
     assert.equal(init.serverInfo.name, "agy-fast");
+    // The bundle reports package.json's version (stamped in by scripts/build.mjs), never a stale literal.
+    const pkg = JSON.parse(await fs.readFile(path.resolve(process.cwd(), "package.json"), "utf8")) as { version: string };
+    assert.equal(init.serverInfo.version, pkg.version);
 
     assert.deepEqual(byId.get(2)?.result, {});
 
