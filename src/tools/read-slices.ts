@@ -3566,7 +3566,7 @@ export async function runReadSlices(
 
   type RenderedSection =
     | { kind: "outline"; header: string; symbols: SymbolEntry[]; fullText: string }
-    | { kind: "static"; fullText: string };
+    | { kind: "static"; fullText: string; failed?: true };
 
   const sectionEntries: RenderedSection[] = [];
 
@@ -3598,6 +3598,7 @@ export async function runReadSlices(
           return {
             kind: "static",
             fullText: `## Outline: ${relPath}\nERROR: ${err instanceof Error ? err.message : String(err)}`,
+            failed: true,
           };
         }
       }),
@@ -3613,6 +3614,7 @@ export async function runReadSlices(
           return {
             kind: "static",
             fullText: "## Slice: (invalid)\nERROR: 'path' must be a non-empty string",
+            failed: true,
           };
         }
         const absPath = resolvePath(req.path, baseCwd);
@@ -3623,6 +3625,7 @@ export async function runReadSlices(
           return {
             kind: "static",
             fullText: `## Slice: ${relPath}\nERROR: 'ranges' must be a non-empty array of [startLine, endLine] pairs`,
+            failed: true,
           };
         }
 
@@ -3674,12 +3677,19 @@ export async function runReadSlices(
           return {
             kind: "static",
             fullText: `## Slice: ${relPath}\nERROR: ${err instanceof Error ? err.message : String(err)}`,
+            failed: true,
           };
         }
       }),
     );
     sectionEntries.push(...sliceResults);
   }
+
+  // Nothing readable came back: flag the call so the client sees a failure, not an empty success.
+  // One readable file keeps it a success; the failed entries still carry their ERROR lines.
+  const allFailed =
+    sectionEntries.length > 0 &&
+    sectionEntries.every((s) => s.kind === "static" && s.failed === true);
 
   const separator = "\n\n";
   const sepChars = separator.length * Math.max(0, sectionEntries.length - 1);
@@ -3697,7 +3707,7 @@ export async function runReadSlices(
   if (!isOverBudget) {
     return {
       text: sectionEntries.map((s) => s.fullText).join(separator),
-      isError: false,
+      isError: allFailed,
     };
   }
 
@@ -3742,7 +3752,7 @@ export async function runReadSlices(
 
   return {
     text: applyTip ? `${body}${activeTip}` : body,
-    isError: false,
+    isError: allFailed,
   };
 }
 

@@ -1188,7 +1188,8 @@ describe("read_slices", () => {
       cwd: tmpDir,
       lineRanges: ["C:\\nonexistent-agy-dir\\sample.ts:1-2"],
     });
-    assert.equal(driveRes.isError, false);
+    // The only requested file is missing, so the call is an error.
+    assert.equal(driveRes.isError, true);
     assert.match(driveRes.text, /ERROR:.*ENOENT|no such file/i);
     assert.doesNotMatch(driveRes.text, /path:start-end/);
 
@@ -1271,6 +1272,36 @@ describe("read_slices", () => {
     assert.match(encRes.text, /## Outline: le\.ps1 \(2 lines\)/);
     assert.match(encRes.text, /## Outline: be\.rc \(2 lines\)/);
     assert.match(encRes.text, /u32\.txt\nERROR: Binary file cannot be read as text:/);
+  });
+
+  it("sets isError only when every requested file failed, and names directories plainly", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-all-fail-"));
+    try {
+      await fs.mkdir(path.join(dir, "sub"));
+      await fs.writeFile(path.join(dir, "ok.ts"), "export const ok = true;\n");
+
+      const dirOnly = await runQuickOutline({ cwd: dir, paths: ["sub"] });
+      assert.equal(dirOnly.isError, true);
+      assert.match(dirOnly.text, /## Outline: sub\nERROR: Is a directory, not a file:/);
+
+      const allMissing = await runQuickOutline({ cwd: dir, paths: ["sub", "missing.ts"] });
+      assert.equal(allMissing.isError, true);
+
+      const sliceMissing = await runReadSlices({ cwd: dir, lineRanges: ["missing.ts:1-5"] });
+      assert.equal(sliceMissing.isError, true);
+
+      // One readable file keeps the call a success; the failed entry still shows its ERROR line.
+      const partial = await runQuickOutline({ cwd: dir, paths: ["sub", "ok.ts"] });
+      assert.equal(partial.isError, false);
+      assert.match(partial.text, /## Outline: ok\.ts/);
+      assert.match(partial.text, /## Outline: sub\nERROR:/);
+
+      // An out-of-bounds range inside a readable file is not a failure.
+      const oob = await runReadSlices({ cwd: dir, lineRanges: ["ok.ts:50-60"] });
+      assert.equal(oob.isError, false);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("coerces bare single strings for paths/outlines/lineRanges, preserves corruption guards, and appends 1-line examples on validation errors", async () => {

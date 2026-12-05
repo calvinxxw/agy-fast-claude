@@ -1121,6 +1121,9 @@ function decodeUtf16Payload(payload, bom, filePath) {
 }
 async function readTextFile(filePath, maxBytes = 10 * 1024 * 1024, options = {}) {
   const stat = await fs.stat(filePath);
+  if (stat.isDirectory()) {
+    throw new Error(`Is a directory, not a file: ${filePath}`);
+  }
   if (!stat.isFile()) {
     throw new Error(`Not a regular file: ${filePath}`);
   }
@@ -10386,7 +10389,8 @@ ${formatted.join("\n")}`
           return {
             kind: "static",
             fullText: `## Outline: ${relPath}
-ERROR: ${err instanceof Error ? err.message : String(err)}`
+ERROR: ${err instanceof Error ? err.message : String(err)}`,
+            failed: true
           };
         }
       })
@@ -10399,7 +10403,8 @@ ERROR: ${err instanceof Error ? err.message : String(err)}`
         if (!req || typeof req.path !== "string" || !req.path.trim()) {
           return {
             kind: "static",
-            fullText: "## Slice: (invalid)\nERROR: 'path' must be a non-empty string"
+            fullText: "## Slice: (invalid)\nERROR: 'path' must be a non-empty string",
+            failed: true
           };
         }
         const absPath = resolvePath(req.path, baseCwd);
@@ -10408,7 +10413,8 @@ ERROR: ${err instanceof Error ? err.message : String(err)}`
           return {
             kind: "static",
             fullText: `## Slice: ${relPath}
-ERROR: 'ranges' must be a non-empty array of [startLine, endLine] pairs`
+ERROR: 'ranges' must be a non-empty array of [startLine, endLine] pairs`,
+            failed: true
           };
         }
         try {
@@ -10457,13 +10463,15 @@ ${blocks.join("\n")}`
           return {
             kind: "static",
             fullText: `## Slice: ${relPath}
-ERROR: ${err instanceof Error ? err.message : String(err)}`
+ERROR: ${err instanceof Error ? err.message : String(err)}`,
+            failed: true
           };
         }
       })
     );
     sectionEntries.push(...sliceResults);
   }
+  const allFailed = sectionEntries.length > 0 && sectionEntries.every((s) => s.kind === "static" && s.failed === true);
   const separator = "\n\n";
   const sepChars = separator.length * Math.max(0, sectionEntries.length - 1);
   const sepBytes = Buffer.byteLength(separator, "utf8") * Math.max(0, sectionEntries.length - 1);
@@ -10477,7 +10485,7 @@ ERROR: ${err instanceof Error ? err.message : String(err)}`
   if (!isOverBudget) {
     return {
       text: sectionEntries.map((s) => s.fullText).join(separator),
-      isError: false
+      isError: allFailed
     };
   }
   const activeTip = slices.length > 0 ? SLICE_TRUNCATION_TIP : outlines.length > 20 ? OUTLINE_BATCH_TIP : null;
@@ -10509,7 +10517,7 @@ ERROR: ${err instanceof Error ? err.message : String(err)}`
   );
   return {
     text: applyTip ? `${body}${activeTip}` : body,
-    isError: false
+    isError: allFailed
   };
 }
 async function runQuickOutline(input) {
@@ -12838,7 +12846,7 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = true ? "0.4.2" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.4.3" : "0.0.0-dev";
 var DEFAULT_PLUGIN_ROOT = path9.resolve(
   path9.dirname(fileURLToPath2(import.meta.url)),
   ".."

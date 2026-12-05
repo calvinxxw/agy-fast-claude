@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-05
+
+### Fixed
+
+- `quick_outline` and `read_slices` return `isError: true` when no requested file could be read (missing, a directory, binary, or an invalid slice entry). They used to report success with only ERROR lines in the body. If at least one file was read the call still succeeds, and the failed entries keep their ERROR lines.
+- A directory passed as a path now reads "Is a directory, not a file" instead of "Not a regular file".
+
 ## [0.4.2] - 2026-12-05
 
 ### Fixed

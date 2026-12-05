@@ -113,6 +113,9 @@ export async function readTextFile(
   options: { decodeUtf16?: boolean } = {},
 ): Promise<TextFileContent> {
   const stat = await fs.stat(filePath);
+  if (stat.isDirectory()) {
+    throw new Error(`Is a directory, not a file: ${filePath}`);
+  }
   if (!stat.isFile()) {
     throw new Error(`Not a regular file: ${filePath}`);
   }
