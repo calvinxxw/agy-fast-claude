@@ -206,6 +206,7 @@ describe("claude-host: MCP server under Claude Code", () => {
       assert.ok(list, "tools/list reply");
       const descriptions = (list.tools as Array<{ description: string }>).map((t) => t.description).join("\n");
       assert.doesNotMatch(descriptions, FOREIGN_WORDING);
+      assert.doesNotMatch(descriptions, /\b(?:8500|8000)\b|4000 chars/);
       assert.match(descriptions, /3800/);
       // Claude Code defers MCP tools unless _meta asks otherwise; the two that compete with
       // context-mode's always-loaded ctx_execute stay loaded.

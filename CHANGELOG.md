@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-05
+
+### Fixed
+
+- `batch_search` returns `isError: true` when every query in the batch fails (bad regex, missing path, blocked git command, etc.), matching `quick_outline` and `read_slices`. Zero matches remain a normal non-error result, and partial batches with at least one succeeding query keep `isError: false`.
+- **Work log accuracy**: `work-log` now records files actually written by `apply_edits` with `bestEffort: true` partial applies (delivered via `PostToolUseFailure`), skips 0-written no-op edits (`Applied edits to 0 file(s)`), excludes unchanged no-op files from mixed edits, supports bare-string `run_checks` `commands`, tolerates prefixed `PostToolUseFailure.error` messages, and deduplicates file paths case-insensitively on Windows.
+- `work-log-hook` now exits immediately once a complete JSON payload arrives on stdin (matching `session-start`), preventing a 2 s wait if the host delays closing stdin.
+- MCP tool descriptions now report the effective inline `maxChars` default clamped to `AGY_FAST_INLINE_MAX_BYTES` (3,800 by default) instead of legacy 8,500 / 8,000 / 4,000 values.
+- Updated `scripts/stress-benchmark.mjs` assertions for `run_checks` and `batch_search` returning `isError: true` on failing/timed-out commands and all-failed batches.
+
 ## [0.4.3] - 2026-12-05
 
 ### Fixed

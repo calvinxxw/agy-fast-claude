@@ -171,4 +171,134 @@ describe("work log", () => {
     assert.equal(off.code, 0);
     assert.deepEqual(await readWorkLog(workLogFile(logDir, "sess-off")!), []);
   });
+
+  it("records bestEffort partial applies, skips no-ops, and supports bare-string run_checks", async () => {
+    const partialDir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-worklog-partial-"));
+    try {
+      await fs.writeFile(path.join(partialDir, "ok.ts"), "export const ok = 1;\n", "utf8");
+      await fs.writeFile(path.join(partialDir, "same.ts"), "export const same = 1;\n", "utf8");
+      await fs.writeFile(path.join(partialDir, "bad.ts"), "export const bad = 1;\n", "utf8");
+
+      // 1. bestEffort partial apply (ok.ts written, same.ts no-op, bad.ts failed -> isError: true)
+      const partialInput = {
+        cwd: partialDir,
+        bestEffort: true,
+        edits: [
+          { path: "ok.ts", hunks: [{ target: "ok = 1", replacement: "ok = 2" }] },
+          { path: "same.ts", hunks: [{ target: "same = 1", replacement: "same = 1" }] },
+          { path: "bad.ts", hunks: [{ target: "MISSING", replacement: "x" }] },
+        ],
+      };
+      const partialRes = await runApplyEdits(partialInput);
+      assert.equal(partialRes.isError, true);
+      const partialEntry = buildWorkLogEntry({
+        tool_name: EDITS,
+        tool_input: partialInput,
+        error: `MCP error:\n${partialRes.text}`,
+      });
+      assert.ok(partialEntry && partialEntry.tool === "apply_edits");
+      assert.deepEqual(partialEntry.files, [path.join(partialDir, "ok.ts")]);
+
+      // 2. bestEffort partial apply when Applied list is omitted for diagnostics
+      const omittedEntry = buildWorkLogEntry({
+        tool_name: EDITS,
+        tool_input: partialInput,
+        error: [
+          "Partial edit applied (1/3 file(s) written, 1 unchanged; 1 file(s) failed — do NOT re-send applied files):",
+          "",
+          "Failed (retry all intended edits for these failed files; skip applied files):",
+          "- bad.ts hunk #1: target not found",
+          "",
+          "Applied: 1 file written, 1 unchanged (list omitted to preserve failure diagnostics).",
+        ].join("\n"),
+      });
+      assert.ok(omittedEntry && omittedEntry.tool === "apply_edits");
+      assert.ok(omittedEntry.files.includes(path.join(partialDir, "ok.ts")));
+      assert.ok(!omittedEntry.files.includes(path.join(partialDir, "bad.ts")));
+
+      // 3. 0-written pure no-op edit is skipped
+      const noOpInput = {
+        cwd: partialDir,
+        edits: [{ path: "same.ts", hunks: [{ target: "same = 1", replacement: "same = 1" }] }],
+      };
+      const noOpRes = await runApplyEdits(noOpInput);
+      assert.equal(noOpRes.isError, false);
+      assert.equal(
+        buildWorkLogEntry({ tool_name: EDITS, tool_input: noOpInput, tool_response: noOpRes.text }),
+        null,
+      );
+
+      // 4. Mixed written + no-op edit records only the written file
+      const mixedInput = {
+        cwd: partialDir,
+        edits: [
+          { path: "ok.ts", hunks: [{ target: "ok = 2", replacement: "ok = 3" }] },
+          { path: "same.ts", hunks: [{ target: "same = 1", replacement: "same = 1" }] },
+        ],
+      };
+      const mixedRes = await runApplyEdits(mixedInput);
+      assert.equal(mixedRes.isError, false);
+      const mixedEntry = buildWorkLogEntry({ tool_name: EDITS, tool_input: mixedInput, tool_response: mixedRes.text });
+      assert.ok(mixedEntry && mixedEntry.tool === "apply_edits");
+      assert.deepEqual(mixedEntry.files, [path.join(partialDir, "ok.ts")]);
+
+      // 5. Bare-string run_checks commands + prefixed PostToolUseFailure.error
+      const strCheckInput = {
+        cwd: partialDir,
+        commands: [`${nodeBin} -e "0"`, `${nodeBin} -e "process.exit(1)"`],
+      };
+      const strCheckRes = await runChecks(strCheckInput as unknown as Parameters<typeof runChecks>[0]);
+      assert.equal(strCheckRes.isError, true);
+      const strCheckEntry = buildWorkLogEntry({
+        tool_name: CHECKS,
+        tool_input: strCheckInput,
+        error: `Tool failed:\n${strCheckRes.text}`,
+      });
+      assert.ok(strCheckEntry && strCheckEntry.tool === "run_checks");
+      assert.equal(strCheckEntry.checks.length, 2);
+      assert.deepEqual(strCheckEntry.checks.map((c) => c.status), ["PASS", "FAIL"]);
+
+      // 6. Windows path case deduplication
+      if (process.platform === "win32") {
+        const lower = path.join(partialDir, "ok.ts").toLowerCase();
+        const upper = path.join(partialDir, "ok.ts").toUpperCase();
+        const rendered = renderWorkLog(
+          [
+            { t: 1, tool: "apply_edits", files: [lower] },
+            { t: 2, tool: "apply_edits", files: [upper] },
+          ],
+          partialDir,
+        );
+        assert.match(rendered, /Edited with apply_edits \(1, newest first\):/);
+      }
+    } finally {
+      await fs.rm(partialDir, { recursive: true, force: true });
+    }
+  });
+
+  it("work-log hook exits immediately once a complete JSON object arrives without stdin EOF", async () => {
+    const start = performance.now();
+    const result = await new Promise<{ code: number | null; ms: number }>((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(DIST, "work-log-hook.mjs")], {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, AGY_FAST_WORK_LOG_DIR: logDir },
+      });
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, ms: performance.now() - start }));
+      child.stdin.write(JSON.stringify({
+        session_id: "sess-no-eof",
+        cwd: workDir,
+        hook_event_name: "PostToolUse",
+        tool_name: EDITS,
+        tool_input: { edits: [{ path: "a.ts" }] },
+        tool_response: "Applied edits to 1 file(s):\n- a.ts: updated",
+      }));
+      // Intentionally leave stdin open (no child.stdin.end())
+    });
+    assert.equal(result.code, 0);
+    assert.ok(result.ms < 1500, `Expected fast exit without stdin EOF, took ${result.ms.toFixed(0)}ms`);
+    const logged = await readWorkLog(workLogFile(logDir, "sess-no-eof")!);
+    assert.equal(logged.length, 1);
+  });
 });

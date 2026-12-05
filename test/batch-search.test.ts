@@ -666,7 +666,7 @@ describe("batch_search", () => {
       { cwd: tmpDir, queries: [{ type: "regex", pattern: "[invalid(" }] },
       { forceNodeFallback: true },
     );
-    assert.equal(badRegex.isError, false);
+    assert.equal(badRegex.isError, true);
     assert.match(badRegex.text, /ERROR:/);
 
     const tinyBudget = await runBatchSearch({
@@ -803,7 +803,7 @@ describe("batch_search", () => {
       cwd: tmpDir,
       queries: [{ type: "git", pattern: "status && diff --stat" }],
     });
-    assert.equal(chainedGit.isError, false);
+    assert.equal(chainedGit.isError, true);
     assert.match(chainedGit.text, /Shell operator '&&' is not supported/);
   });
 
@@ -1662,7 +1662,7 @@ describe("batch_search", () => {
     const badQueryRes = await runBatchSearch({
       queries: [{ type: "unknown" as never, pattern: "foo" }],
     });
-    assert.equal(badQueryRes.isError, false);
+    assert.equal(badQueryRes.isError, true);
     assert.match(badQueryRes.text, /Example: \{"queries":/);
   });
 
@@ -1719,5 +1719,47 @@ describe("batch_search", () => {
     } finally {
       await fs.rm(tipDir, { recursive: true, force: true });
     }
+  });
+
+  it("sets isError only when every query fails (not on zero matches or partial batches)", async () => {
+    const zeroMatch = await runBatchSearch({
+      cwd: tmpDir,
+      queries: [{ type: "text", pattern: "__DEFINITELY_NOT_PRESENT_99999__" }],
+    });
+    assert.equal(zeroMatch.isError, false);
+    assert.match(zeroMatch.text, /\(no matches\)/);
+
+    const allFail = await runBatchSearch({
+      cwd: tmpDir,
+      queries: [
+        { type: "text", pattern: "foo", path: "no-such-dir-1" },
+        { type: "text", pattern: "bar", path: "no-such-dir-2" },
+      ],
+    });
+    assert.equal(allFail.isError, true);
+    assert.match(allFail.text, /ERROR: Path does not exist: no-such-dir-1/);
+
+    const partial = await runBatchSearch({
+      cwd: tmpDir,
+      queries: [
+        { type: "text", pattern: "foo", path: "no-such-dir-1" },
+        { type: "text", pattern: "__DEFINITELY_NOT_PRESENT_99999__" },
+      ],
+    });
+    assert.equal(partial.isError, false);
+    assert.match(partial.text, /ERROR: Path does not exist: no-such-dir-1/);
+    assert.match(partial.text, /\(no matches\)/);
+
+    const spilledAllFail = await runBatchSearch({
+      cwd: tmpDir,
+      maxChars: 900,
+      queries: Array.from({ length: 6 }, (_, i) => ({
+        type: "text" as const,
+        pattern: `needle_${i}`,
+        path: `definitely-missing-subdir-${i}-${"x".repeat(45)}`,
+      })),
+    });
+    assert.equal(spilledAllFail.isError, true);
+    assert.match(spilledAllFail.text, /Full output saved:/);
   });
 });

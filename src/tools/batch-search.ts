@@ -2332,6 +2332,7 @@ function formatBudgetedContentSection(params: {
 interface ExecutedQuerySection {
   text: string;
   header: string;
+  failed?: boolean;
   contentResult?: {
     files: FileMatches[];
     totalMatches: number;
@@ -2461,7 +2462,11 @@ async function executeSingleQuery(
       ),
     );
   } catch (err) {
-    return { header, text: `${header}\nERROR: ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      header,
+      text: `${header}\nERROR: ${err instanceof Error ? err.message : String(err)}`,
+      failed: true,
+    };
   }
 }
 
@@ -2698,6 +2703,7 @@ export async function runBatchSearch(
 
   const initialFitted = renderFittedSections(maxChars, maxBytes);
   const wasTruncated = overBaseChars || overBaseBytes || initialFitted !== joined;
+  const allFailed = executed.length > 0 && executed.every((ex) => ex.failed === true);
 
   if (wasTruncated) {
     const spillContent = joined.endsWith("\n") ? joined : `${joined}\n`;
@@ -2722,7 +2728,7 @@ export async function runBatchSearch(
           withFooter.length <= maxChars &&
           Buffer.byteLength(withFooter, "utf8") <= maxBytes
         ) {
-          return { text: withFooter, isError: false };
+          return { text: withFooter, isError: allFailed };
         }
       }
     }
@@ -2730,7 +2736,7 @@ export async function runBatchSearch(
 
   return {
     text: renderWithOptionalTip(maxChars, maxBytes, wasTruncated),
-    isError: false,
+    isError: allFailed,
   };
 }
 

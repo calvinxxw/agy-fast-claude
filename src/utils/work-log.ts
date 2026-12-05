@@ -117,6 +117,27 @@ function clip(text: string, max: number): string {
   return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 3)}...`;
 }
 
+function fileKey(filePath: string): string {
+  const normalized = path.normalize(filePath);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+function dedupePaths(paths: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of paths) {
+    const k = fileKey(p);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(p);
+  }
+  return out;
+}
+
+function resolveFilePath(p: string, baseCwd: string): string {
+  return baseCwd ? path.resolve(baseCwd, p) : p;
+}
+
 /** The log entry for one hook call, or null when the call changed nothing worth keeping. */
 export function buildWorkLogEntry(payload: WorkLogHookPayload, now = Date.now()): WorkLogEntry | null {
   const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "";
@@ -126,39 +147,102 @@ export function buildWorkLogEntry(payload: WorkLogHookPayload, now = Date.now())
   const text = responseText(payload.tool_response) || responseText(payload.error);
 
   if (match[1] === "apply_edits") {
-    // Atomic: anything but the success header means no file was written.
-    if (input.dryRun === true || !/^Applied edits to \d+ file/.test(text)) return null;
+    if (input.dryRun === true) return null;
+    const fullMatch = /(?:^|\n)Applied edits to (\d+) file/.exec(text);
+    const partialMatch = /(?:^|\n)Partial edit applied \((\d+)\/\d+ file/.exec(text);
+    const writtenCount = fullMatch
+      ? Number(fullMatch[1])
+      : partialMatch
+        ? Number(partialMatch[1])
+        : 0;
+    if (writtenCount <= 0) return null;
+
     const baseCwd =
       (typeof input.cwd === "string" && input.cwd.trim()) ||
       (typeof payload.cwd === "string" && payload.cwd) ||
       "";
     const raw = asArray(input.edits).map(asObject).filter((e): e is Record<string, unknown> => e !== null);
     if (raw.length === 0) raw.push(input);
-    const files = [
-      ...new Set(
-        raw
-          .map(entryPath)
-          .filter((p): p is string => p !== null)
-          .map((p) => (baseCwd ? path.resolve(baseCwd, p) : p)),
-      ),
-    ];
+    const inputFiles = dedupePaths(
+      raw
+        .map(entryPath)
+        .filter((p): p is string => p !== null)
+        .map((p) => resolveFilePath(p, baseCwd)),
+    );
+
+    const unchangedKeys = new Set<string>();
+    for (const m of text.matchAll(/(?:^|\n)- ([^\n]+?): unchanged \(no-op/g)) {
+      const p = m[1]?.trim();
+      if (p) unchangedKeys.add(fileKey(resolveFilePath(p, baseCwd)));
+    }
+
+    let files: string[];
+    if (partialMatch) {
+      const appliedSection = /(?:^|\n)Applied:\n([\s\S]*?)(?:\n\n|$)/.exec(text)?.[1] ?? "";
+      const parsedApplied: string[] = [];
+      for (const line of appliedSection.split("\n")) {
+        const m = /^- (.+?): (?:created|updated)\b/.exec(line);
+        if (m?.[1]) parsedApplied.push(resolveFilePath(m[1].trim(), baseCwd));
+      }
+      const listOmitted =
+        /(?:^|\n)Applied: [^\n]*list omitted/i.test(text) ||
+        /\n\.\.\. \(\+\d+ more applied file\(s\) omitted\b/.test(text);
+      if (!listOmitted && parsedApplied.length > 0) {
+        files = dedupePaths(parsedApplied);
+      } else {
+        const failedSection = /(?:^|\n)Failed [^\n]*:\n([\s\S]*?)(?:\n\n|$)/.exec(text)?.[1] ?? "";
+        const failedKeys = new Set<string>();
+        for (const line of failedSection.split("\n")) {
+          const m = /^- (.+?)(?: hunk #\d+)?: /.exec(line);
+          if (m?.[1] && !/^edits\[\d+\]/.test(m[1])) {
+            failedKeys.add(fileKey(resolveFilePath(m[1].trim(), baseCwd)));
+          }
+        }
+        const fallback = inputFiles.filter((f) => {
+          const k = fileKey(f);
+          return !failedKeys.has(k) && !unchangedKeys.has(k);
+        });
+        files = dedupePaths([...parsedApplied, ...fallback]);
+      }
+    } else {
+      const filtered = unchangedKeys.size > 0
+        ? inputFiles.filter((f) => !unchangedKeys.has(fileKey(f)))
+        : inputFiles;
+      files = filtered.length > 0 ? filtered : inputFiles;
+      if (files.length === 0) {
+        const parsed: string[] = [];
+        for (const m of text.matchAll(/(?:^|\n)- ([^\n]+?): (?:created|updated)\b/g)) {
+          if (m[1]) parsed.push(resolveFilePath(m[1].trim(), baseCwd));
+        }
+        files = dedupePaths(parsed);
+      }
+    }
+
     if (files.length === 0) return null;
     const verify = /(?:^|\n)Verify \[(PASS|FAIL|TIMEOUT|ERROR)\b/.exec(text)?.[1];
     return verify ? { t: now, tool: "apply_edits", files, verify } : { t: now, tool: "apply_edits", files };
   }
 
-  const summary = /^Checks: [^\n]*/.exec(text)?.[0].replace(/ \(wall: \d+ms\)$/, "");
+  const summary = /(?:^|\n)(Checks: [^\n]*)/.exec(text)?.[1]?.replace(/ \(wall: \d+ms\)$/, "");
   if (!summary) return null;
   const commands = asArray(input.commands)
-    .map(asObject)
-    .filter((c): c is Record<string, unknown> => c !== null && typeof c.command === "string");
+    .map((item): { command: string; name?: string } | null => {
+      if (typeof item === "string" && item.trim()) return { command: item };
+      const obj = asObject(item);
+      if (obj && typeof obj.command === "string" && obj.command.trim()) {
+        const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : undefined;
+        return name ? { command: obj.command, name } : { command: obj.command };
+      }
+      return null;
+    })
+    .filter((c): c is { command: string; name?: string } => c !== null);
   // Truncated output can drop a check's line; an all-pass header still settles its status.
   const allPassed = /^Checks: (\d+)\/\1 passed/.test(summary);
   const checks = commands.map((c, i) => {
-    const name = (typeof c.name === "string" && c.name.trim()) || `check-${i + 1}`;
+    const name = c.name || `check-${i + 1}`;
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const badge = new RegExp(`\\[(PASS|FAIL|TIMEOUT|ERROR|NOT RUN)\\b[^\\]\\n]*\\] ${escaped}(?:\\s|$)`).exec(text);
-    return { command: clip(String(c.command), MAX_CMD_CHARS), status: badge?.[1] ?? (allPassed ? "PASS" : "?") };
+    return { command: clip(c.command, MAX_CMD_CHARS), status: badge?.[1] ?? (allPassed ? "PASS" : "?") };
   });
   return { t: now, tool: "run_checks", summary, checks };
 }
@@ -193,15 +277,16 @@ function relativeTo(file: string, cwd: string | undefined): string {
 
 /** A compact summary of the log for SessionStart, or "" when there is nothing to show. */
 export function renderWorkLog(entries: WorkLogEntry[], cwd?: string): string {
-  const fileLast = new Map<string, number>();
+  const fileLast = new Map<string, string>();
   const checkLast = new Map<string, string>();
   let lastVerify: string | undefined;
   let lastSummary: string | undefined;
   for (const e of entries) {
     if (e.tool === "apply_edits") {
       for (const f of e.files) {
-        fileLast.delete(f);
-        fileLast.set(f, e.t);
+        const k = fileKey(f);
+        fileLast.delete(k);
+        fileLast.set(k, f);
       }
       if (e.verify) lastVerify = e.verify;
     } else {
@@ -216,7 +301,7 @@ export function renderWorkLog(entries: WorkLogEntry[], cwd?: string): string {
 
   const lines = ["[agy-fast work log for this session, from before the context was reset]"];
   if (fileLast.size > 0) {
-    const files = [...fileLast.keys()].reverse().map((f) => relativeTo(f, cwd));
+    const files = [...fileLast.values()].reverse().map((f) => relativeTo(f, cwd));
     const shown = files.slice(0, MAX_LISTED_FILES).join(", ");
     const more = files.length > MAX_LISTED_FILES ? ` (+${files.length - MAX_LISTED_FILES} more)` : "";
     lines.push(

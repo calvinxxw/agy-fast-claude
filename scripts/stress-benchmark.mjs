@@ -842,7 +842,7 @@ async function runScenario4RunChecks(client, workDir) {
       { name: "quick-ok", command: `${nodeBin} -e "console.log('ALL GREEN')"` },
     ],
   });
-  assert.equal(floodCompact.isError, false);
+  assert.equal(floodCompact.isError, true);
   const floodCompactBytes = assertInlineSafe(floodCompact.text, "S4-flood-compact");
   assert.match(floodCompact.text, /IntegrationCheckFailed/);
 
@@ -854,7 +854,7 @@ async function runScenario4RunChecks(client, workDir) {
       { name: "flood-full", command: `${nodeBin} -e ${JSON.stringify(flood5Mb)}` },
     ],
   });
-  assert.equal(floodFull.isError, false);
+  assert.equal(floodFull.isError, true);
   const floodFullBytes = assertInlineSafe(floodFull.text, "S4-flood-full");
 
   // 4c. Grandchild process-tree kill verification on timeout
@@ -870,7 +870,7 @@ async function runScenario4RunChecks(client, workDir) {
     cwd: dir,
     commands: [{ name: "hang-tree", command: `${nodeBin} -e ${JSON.stringify(spawnerCode)}`, timeoutSec: 1 }],
   });
-  assert.equal(timeoutRes.isError, false);
+  assert.equal(timeoutRes.isError, true);
   assert.match(timeoutRes.text, /TIMEOUT/);
 
   // Wait 600ms after return for SIGKILL grace and verify grandchild is completely dead
@@ -1283,7 +1283,7 @@ async function runScenario10GitSecurity(client, monoDir) {
     cwd: monoDir,
     queries: hostilePayloads.map((p) => ({ type: "git", pattern: p })),
   });
-  assert.equal(res.isError, false);
+  assert.equal(res.isError, true);
   assertInlineSafe(res.text, "S10-git-security");
 
   // Every single one of the 20 hostile queries must return ERROR (rejected by allowlist)

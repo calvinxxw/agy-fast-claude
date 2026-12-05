@@ -1535,6 +1535,10 @@ function workLogFile(dir, sessionId) {
   const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 128);
   return safe ? path5.join(dir, `${safe}.jsonl`) : null;
 }
+function fileKey(filePath) {
+  const normalized = path5.normalize(filePath);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
 async function readWorkLog(file) {
   const raw = await fs3.readFile(file, "utf8").catch(() => "");
   const out = [];
@@ -1561,8 +1565,9 @@ function renderWorkLog(entries, cwd) {
   for (const e of entries) {
     if (e.tool === "apply_edits") {
       for (const f of e.files) {
-        fileLast.delete(f);
-        fileLast.set(f, e.t);
+        const k = fileKey(f);
+        fileLast.delete(k);
+        fileLast.set(k, f);
       }
       if (e.verify) lastVerify = e.verify;
     } else {
@@ -1576,7 +1581,7 @@ function renderWorkLog(entries, cwd) {
   if (fileLast.size === 0 && checkLast.size === 0 && !lastSummary) return "";
   const lines = ["[agy-fast work log for this session, from before the context was reset]"];
   if (fileLast.size > 0) {
-    const files = [...fileLast.keys()].reverse().map((f) => relativeTo(f, cwd));
+    const files = [...fileLast.values()].reverse().map((f) => relativeTo(f, cwd));
     const shown = files.slice(0, MAX_LISTED_FILES).join(", ");
     const more = files.length > MAX_LISTED_FILES ? ` (+${files.length - MAX_LISTED_FILES} more)` : "";
     lines.push(
