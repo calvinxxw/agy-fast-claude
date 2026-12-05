@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { runChecks } from "../src/tools/run-checks.js";
+import { assertChecksFlag } from "./helpers/checks.js";
 import {
   buildPowerShellUtf8Command,
   decodeProcessOutput,
@@ -31,6 +32,16 @@ import {
 describe("run_checks", () => {
   const nodeBin = JSON.stringify(process.execPath);
 
+  it("sets isError only when a check fails", async () => {
+    const pass = await runChecks({ commands: [{ command: `${nodeBin} -e "0"` }] });
+    assert.equal(pass.isError, false);
+    const mixed = await runChecks({
+      commands: [{ command: `${nodeBin} -e "0"` }, { command: `${nodeBin} -e "process.exit(3)"` }],
+    });
+    assert.equal(mixed.isError, true);
+    assert.match(mixed.text, /^Checks: 1\/2 passed, 1 failed/);
+  });
+
   it("executes multiple commands concurrently and compacts passing output", async () => {
     const start = Date.now();
     const res = await runChecks({
@@ -53,7 +64,7 @@ describe("run_checks", () => {
     });
     const elapsed = Date.now() - start;
 
-    assert.equal(res.isError, false);
+    assertChecksFlag(res);
     assert.match(res.text, /Checks: 3\/3 passed/);
     assert.match(res.text, /\[PASS \d+ms\] c1/);
     assert.match(res.text, /All 10 tests passed/);
@@ -74,7 +85,7 @@ describe("run_checks", () => {
       commands: [{ name: "typecheck", command: `${nodeBin} -e "${script}"` }],
     });
 
-    assert.equal(res.isError, false);
+    assertChecksFlag(res);
     assert.match(res.text, /Checks: 0\/1 passed, 1 failed/);
     assert.match(res.text, /FAIL \(exit 2\)/);
     assert.match(res.text, /Error: TS2322 type mismatch/);
@@ -93,7 +104,7 @@ describe("run_checks", () => {
       ],
     });
 
-    assert.equal(res.isError, false);
+    assertChecksFlag(res);
     assert.match(res.text, /TIMEOUT/);
   });
 
@@ -126,7 +137,7 @@ describe("run_checks", () => {
       outputMode: "full",
       commands: [`${nodeBin} -e "console.log('alpha\\nbeta\\ngamma')"`],
     });
-    assert.equal(full.isError, false);
+    assertChecksFlag(full);
     assert.match(full.text, /alpha\nbeta\ngamma/);
 
     const empty = await runChecks({ commands: [] });
@@ -149,7 +160,7 @@ describe("run_checks", () => {
       timeoutSec: false as unknown as number,
       commands: [{ name: "bool-timeout", command: `${nodeBin} -e "setTimeout(() => console.log('ok'), 1150)"` }],
     });
-    assert.equal(boolTimeout.isError, false);
+    assertChecksFlag(boolTimeout);
     assert.match(boolTimeout.text, /1\/1 passed/);
   });
 
@@ -170,7 +181,7 @@ describe("run_checks", () => {
         { name: "npm-fail-2", command: `${nodeBin} -e "console.error('FAIL_TWO_MARKER'); process.exit(1)"` },
       ],
     });
-    assert.equal(res.isError, false);
+    assertChecksFlag(res);
     assert.ok(res.text.length <= 1200, `Exceeded maxChars: ${res.text.length}`);
     assert.match(res.text, /npm ERR! code ELIFECYCLE/);
     assert.match(res.text, /FAIL_TWO_MARKER/);
@@ -188,7 +199,7 @@ describe("run_checks", () => {
     const ok = await runChecks({
       commands: JSON.stringify([{ name: "json-ok", command: `${nodeBin} -e "console.log('ok')"` }]) as unknown as never[],
     });
-    assert.equal(ok.isError, false);
+    assertChecksFlag(ok);
     assert.match(ok.text, /\[PASS/);
   });
 
@@ -544,7 +555,7 @@ describe("run_checks", () => {
       maxChars: 900,
       commands: [{ name: "head-tail-compact", command: `${nodeBin} -e ${JSON.stringify(script)}` }],
     });
-    assert.equal(compactRes.isError, false);
+    assertChecksFlag(compactRes);
     assert.ok(compactRes.text.length <= 900);
     assert.match(compactRes.text, /FIRST_OUT_HEAD: Error in module A/);
     assert.match(compactRes.text, /\[truncated: \d+ lines omitted\]/);
@@ -555,7 +566,7 @@ describe("run_checks", () => {
       maxChars: 900,
       commands: [{ name: "head-tail-full", command: `${nodeBin} -e ${JSON.stringify(script)}` }],
     });
-    assert.equal(fullRes.isError, false);
+    assertChecksFlag(fullRes);
     assert.ok(fullRes.text.length <= 900);
     assert.match(fullRes.text, /FIRST_OUT_HEAD: Error in module A/);
     assert.match(fullRes.text, /\[truncated: folded \d+ middle chars; total [3-9]\d{3,} chars\]/);
@@ -581,7 +592,7 @@ describe("run_checks", () => {
         { name: "rich-4", command: richCmd("RICH4") },
       ],
     });
-    assert.equal(fullWf.isError, false);
+    assertChecksFlag(fullWf);
     assert.ok(fullWf.text.length <= 8000);
     assert.ok(Buffer.byteLength(fullWf.text, "utf8") <= 8_800);
     for (const tag of ["RICH1", "RICH2", "RICH3", "RICH4"]) {
@@ -616,7 +627,7 @@ describe("run_checks", () => {
         { name: "fail-long", command: `${nodeBin} -e ${JSON.stringify(longFailScript)}` },
       ],
     });
-    assert.equal(compactWf.isError, false);
+    assertChecksFlag(compactWf);
     assert.ok(compactWf.text.length <= 2400);
     assert.match(compactWf.text, /Error: SHORT_FAIL_ONLY/);
     assert.match(compactWf.text, /FIRST_LONG_FAIL_ROOT/);
@@ -637,7 +648,7 @@ describe("run_checks", () => {
       maxChars: 8000,
       commands: [{ name: "cjk-mixed", command: `${nodeBin} -e ${JSON.stringify(mixedCjkScript)}` }],
     });
-    assert.equal(cjkRes.isError, false);
+    assertChecksFlag(cjkRes);
     assert.ok(Buffer.byteLength(cjkRes.text, "utf8") <= 8_800);
     assert.match(cjkRes.text, /首个中文根因_CJK_ROOT/);
     assert.match(cjkRes.text, /最终中文尾部_CJK_TAIL_FINAL/);
@@ -660,7 +671,7 @@ describe("run_checks", () => {
         },
       ],
     });
-    assert.equal(starveRes.isError, false);
+    assertChecksFlag(starveRes);
     assert.ok(starveRes.text.length <= 550);
     assert.match(starveRes.text, /MUST_SEE_FAIL_CAUSE/);
 
@@ -681,7 +692,7 @@ describe("run_checks", () => {
         })),
       ],
     }, 1050);
-    assert.equal(notRunStarve.isError, false);
+    assertChecksFlag(notRunStarve);
     assert.ok(notRunStarve.text.length <= 800);
     assert.match(notRunStarve.text, /TIMED OUT/);
     assert.match(notRunStarve.text, /HANG_ROOT_CAUSE/);
@@ -778,7 +789,7 @@ describe("run_checks", () => {
             },
           ],
         });
-        assert.equal(res.isError, false);
+        assertChecksFlag(res);
         assert.match(res.text, /Checks: 2\/3 passed, 1 failed/);
         assert.match(res.text, /✔ 🚀 pwsh_env_expanded_ok/);
         assert.doesNotMatch(res.text, /\uFFFD/);
@@ -805,7 +816,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(res.isError, false);
+      assertChecksFlag(res);
       assert.match(res.text, /Checks: 2\/2 passed/);
       assert.match(res.text, /SEMI_FIRST[\r\n]+SEMI_SECOND/);
       assert.match(res.text, /CALL_ONE[\r\n]+CALL_TWO/);
@@ -827,7 +838,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(res.isError, false);
+      assertChecksFlag(res);
       assert.match(res.text, /Checks: 2\/2 passed/);
       assert.match(res.text, /✔ 🚀 中文/);
       assert.match(res.text, /package\.json/);
@@ -933,7 +944,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(defaultRes.isError, false);
+      assertChecksFlag(defaultRes);
       assert.match(defaultRes.text, /\b0 never\b/);
 
       process.env.GIT_TERMINAL_PROMPT = "1";
@@ -947,7 +958,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(overrideRes.isError, false);
+      assertChecksFlag(overrideRes);
       assert.match(overrideRes.text, /\b1 auto\b/);
     } finally {
       if (prevPrompt === undefined) delete process.env.GIT_TERMINAL_PROMPT;
@@ -967,7 +978,7 @@ describe("run_checks", () => {
         },
       ],
     });
-    assert.equal(compactRes.isError, false);
+    assertChecksFlag(compactRes);
     assert.match(compactRes.text, /FAIL \(exit 137 \/ SIGKILL - possible OOM\)/);
     assert.match(compactRes.text, /Terminated \(exit 137 \/ SIGKILL - possible OOM\)/);
 
@@ -980,7 +991,7 @@ describe("run_checks", () => {
         },
       ],
     });
-    assert.equal(fullRes.isError, false);
+    assertChecksFlag(fullRes);
     assert.match(fullRes.text, /\[FAIL \(exit 139 \/ SIGSEGV - segmentation fault\)\]/);
 
     if (process.platform !== "win32") {
@@ -993,7 +1004,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(sigRes.isError, false);
+      assertChecksFlag(sigRes);
       assert.match(sigRes.text, /FAIL \(SIGKILL - possible OOM\)/);
       assert.match(sigRes.text, /Terminated by SIGKILL - possible OOM/);
     }
@@ -1132,7 +1143,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(res.isError, false);
+      assertChecksFlag(res);
       assert.ok(res.text.length <= 900, `Expected <= 900 chars, got ${res.text.length}`);
       assert.match(res.text, /Tip: omit outputMode \(defaults to "compact"\)/);
 
@@ -1151,7 +1162,7 @@ describe("run_checks", () => {
           },
         ],
       });
-      assert.equal(ansiOnlyRes.isError, false);
+      assertChecksFlag(ansiOnlyRes);
       assert.doesNotMatch(ansiOnlyRes.text, /Tip: omit outputMode/);
     } finally {
       if (prevSpill === undefined) delete process.env.AGY_FAST_SPILL;
@@ -1188,7 +1199,7 @@ describe("run_checks", () => {
         outputMode: "compact",
         commands: [{ name: "unit-tests", command: `${nodeBin} ${JSON.stringify(nodeTestScriptPath)}` }],
       });
-      assert.equal(passSummaryRes.isError, false);
+      assertChecksFlag(passSummaryRes);
       assert.match(passSummaryRes.text, /\[PASS \d+ms\] unit-tests.*tests 48 \| pass 48 \| fail 0/);
       assert.doesNotMatch(passSummaryRes.text, /suites 0|my-pkg@1\.0\.0|Running\.\.\./);
       assert.doesNotMatch(passSummaryRes.text, /Full output saved:/);
@@ -1213,7 +1224,7 @@ describe("run_checks", () => {
           command: `${nodeBin} ${JSON.stringify(shortPassScriptPath)} id_${i + 1} ${longArgPad}`,
         })),
       });
-      assert.equal(allPassSpillRes.isError, false);
+      assertChecksFlag(allPassSpillRes);
       assert.ok(allPassSpillRes.text.length <= 8000, `got ${allPassSpillRes.text.length} chars`);
       assert.ok(
         Buffer.byteLength(allPassSpillRes.text, "utf8") <= 8_800,
@@ -1252,7 +1263,7 @@ describe("run_checks", () => {
           command: `${nodeBin} ${JSON.stringify(cjkPassScriptPath)} ${cmdPad}`,
         })),
       });
-      assert.equal(allPassOverflow.isError, false);
+      assertChecksFlag(allPassOverflow);
       assert.ok(allPassOverflow.text.length <= 8000);
       assert.ok(
         Buffer.byteLength(allPassOverflow.text, "utf8") <= 8_800,
@@ -1285,7 +1296,7 @@ describe("run_checks", () => {
         maxChars: 8000,
         commands: [{ name: "emoji-fail", command: `${nodeBin} ${JSON.stringify(emojiFailScriptPath)}` }],
       });
-      assert.equal(emojiFailRes.isError, false);
+      assertChecksFlag(emojiFailRes);
       assert.ok(emojiFailRes.text.length <= 8000);
       assert.ok(
         Buffer.byteLength(emojiFailRes.text, "utf8") <= 8_800,

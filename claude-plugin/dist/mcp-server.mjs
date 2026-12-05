@@ -73,7 +73,7 @@ function serverInstructions(terms) {
     '- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:"<cmd>"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.',
     '- >=2 searches in one turn: batch_search {cwd?, queries:[{pattern, type?:"regex"(default)|"text"|"glob"|"fuzzy"|"git", path?, outputMode?:"files_with_matches"|"count"}]}. One search: Grep.',
     `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:["path:40-90"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
-    "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those edits miss the session's edit record.",
+    "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those skip the exact-target check and atomic rollback, and only apply_edits edits are kept in agy-fast's work log across compaction.",
     "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background; on Windows commands run under cmd.exe, so no bash syntax); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
     `- A "Full output saved: <path>" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
     "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project."
@@ -10850,6 +10850,7 @@ async function runChecks(input, budgetMs = MCP_CALL_BUDGET_SEC * 1e3) {
     );
   }
   const summaryHeader = `Checks: ${counts.join(", ")} (wall: ${wallMs}ms)`;
+  const isError = passedCount < outcomes.length;
   const separator = "\n\n";
   const capCmdDisplay = (cmd, maxCmdChars, maxCmdBytes) => {
     if (cmd.length <= maxCmdChars && Buffer.byteLength(cmd, "utf8") <= maxCmdBytes) {
@@ -11276,12 +11277,12 @@ $ ${spec.command}
         );
         const withFooter = `${reduced.text}${footer}`;
         if (withFooter.length <= maxChars && Buffer.byteLength(withFooter, "utf8") <= maxBytes) {
-          return { text: withFooter, isError: false };
+          return { text: withFooter, isError };
         }
       }
     }
   }
-  return { text: initial.text, isError: false };
+  return { text: initial.text, isError };
 }
 function buildRunChecksSpillContent(summaryHeader, outcomes) {
   const sections = [summaryHeader];

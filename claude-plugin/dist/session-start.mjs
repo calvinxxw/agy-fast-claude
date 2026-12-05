@@ -2,7 +2,7 @@
 
 
 // src/session-start.ts
-import path5 from "node:path";
+import path6 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/utils/snapshot.ts
@@ -1511,7 +1511,121 @@ async function resolveSessionWorkspaceDir(payload, scriptPluginRoot, env = proce
   return primaryWorkspace || validCwd;
 }
 
+// src/utils/work-log.ts
+import { promises as fs3 } from "node:fs";
+import os4 from "node:os";
+import path5 from "node:path";
+var MAX_LOG_BYTES = 256 * 1024;
+var MAX_RENDER_BYTES = 900;
+var MAX_LISTED_FILES = 15;
+var MAX_LISTED_CHECKS = 6;
+var STALE_MS = 7 * 24 * 60 * 60 * 1e3;
+function isWorkLogEnabled(env) {
+  const v = (env.AGY_FAST_WORK_LOG ?? "").trim().toLowerCase();
+  return !(v === "off" || v === "0" || v === "false");
+}
+function resolveWorkLogDir(env) {
+  const explicit = env.AGY_FAST_WORK_LOG_DIR?.trim();
+  if (explicit) return path5.resolve(explicit);
+  const cache = env.AGY_FAST_CACHE_DIR?.trim() || env.CLAUDE_PLUGIN_DATA?.trim();
+  if (cache) return path5.join(path5.resolve(cache), "work-log");
+  return path5.join(os4.homedir(), ".claude", "cache", "agy-fast", "work-log");
+}
+function workLogFile(dir, sessionId) {
+  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 128);
+  return safe ? path5.join(dir, `${safe}.jsonl`) : null;
+}
+async function readWorkLog(file) {
+  const raw = await fs3.readFile(file, "utf8").catch(() => "");
+  const out = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && (parsed.tool === "apply_edits" || parsed.tool === "run_checks")) out.push(parsed);
+    } catch {
+    }
+  }
+  return out;
+}
+function relativeTo(file, cwd) {
+  if (!cwd) return file;
+  const rel = path5.relative(cwd, file);
+  return rel && !rel.startsWith("..") && !path5.isAbsolute(rel) ? rel.split(path5.sep).join("/") : file;
+}
+function renderWorkLog(entries, cwd) {
+  const fileLast = /* @__PURE__ */ new Map();
+  const checkLast = /* @__PURE__ */ new Map();
+  let lastVerify;
+  let lastSummary;
+  for (const e of entries) {
+    if (e.tool === "apply_edits") {
+      for (const f of e.files) {
+        fileLast.delete(f);
+        fileLast.set(f, e.t);
+      }
+      if (e.verify) lastVerify = e.verify;
+    } else {
+      lastSummary = e.summary;
+      for (const c of e.checks) {
+        checkLast.delete(c.command);
+        checkLast.set(c.command, c.status);
+      }
+    }
+  }
+  if (fileLast.size === 0 && checkLast.size === 0 && !lastSummary) return "";
+  const lines = ["[agy-fast work log for this session, from before the context was reset]"];
+  if (fileLast.size > 0) {
+    const files = [...fileLast.keys()].reverse().map((f) => relativeTo(f, cwd));
+    const shown = files.slice(0, MAX_LISTED_FILES).join(", ");
+    const more = files.length > MAX_LISTED_FILES ? ` (+${files.length - MAX_LISTED_FILES} more)` : "";
+    lines.push(
+      `Edited with apply_edits (${files.length}, newest first): ${shown}${more}` + (lastVerify ? `; last verify: ${lastVerify}` : "")
+    );
+  }
+  if (checkLast.size > 0) {
+    const all = [...checkLast.entries()].reverse();
+    const ordered = [...all.filter(([, s]) => s !== "PASS"), ...all.filter(([, s]) => s === "PASS")];
+    const shown = ordered.slice(0, MAX_LISTED_CHECKS).map(([cmd, s]) => `${s} \`${cmd}\``);
+    const more = ordered.length > MAX_LISTED_CHECKS ? ` (+${ordered.length - MAX_LISTED_CHECKS} more)` : "";
+    lines.push(`run_checks, latest result per command: ${shown.join("; ")}${more}`);
+  } else if (lastSummary) {
+    lines.push(`Last run_checks: ${lastSummary}`);
+  }
+  let text = lines.join("\n");
+  if (Buffer.byteLength(text, "utf8") > MAX_RENDER_BYTES) {
+    let cut = text.slice(0, MAX_RENDER_BYTES);
+    while (Buffer.byteLength(cut, "utf8") > MAX_RENDER_BYTES - 3) cut = cut.slice(0, -1);
+    text = `${cut}...`;
+  }
+  return text;
+}
+async function pruneWorkLogs(dir, now = Date.now()) {
+  try {
+    for (const name of await fs3.readdir(dir)) {
+      if (!name.endsWith(".jsonl")) continue;
+      const file = path5.join(dir, name);
+      const stat = await fs3.stat(file).catch(() => null);
+      if (stat && now - stat.mtimeMs > STALE_MS) await fs3.rm(file, { force: true }).catch(() => {
+      });
+    }
+  } catch {
+  }
+}
+
 // src/session-start.ts
+async function workLogSection(payload) {
+  if (!isWorkLogEnabled(process.env)) return "";
+  const dir = resolveWorkLogDir(process.env);
+  if (payload.source !== "compact" && payload.source !== "resume") {
+    await pruneWorkLogs(dir);
+    return "";
+  }
+  const file = workLogFile(dir, typeof payload.session_id === "string" ? payload.session_id : "");
+  if (!file) return "";
+  const cwd = typeof payload.cwd === "string" ? payload.cwd : void 0;
+  return renderWorkLog(await readWorkLog(file), cwd);
+}
 var MAX_STDIN_BYTES = 256 * 1024;
 var MAX_SNAPSHOT_BYTES = 1500;
 async function readStdin(timeoutMs = 1500) {
@@ -1615,8 +1729,8 @@ async function main() {
       writeAndExit("{}\n");
       return;
     }
-    const pluginDir = path5.resolve(
-      path5.dirname(fileURLToPath(import.meta.url)),
+    const pluginDir = path6.resolve(
+      path6.dirname(fileURLToPath(import.meta.url)),
       ".."
     );
     const workspaceDir = await resolveSessionWorkspaceDir(
@@ -1624,17 +1738,15 @@ async function main() {
       pluginDir,
       process.env
     );
-    if (!workspaceDir) {
-      writeAndExit("{}\n");
-      return;
-    }
-    const snapshot = await buildWorkspaceSnapshot(workspaceDir, {
+    const workLog = await workLogSection(payload).catch(() => "");
+    const snapshot = workspaceDir ? await buildWorkspaceSnapshot(workspaceDir, {
       maxChars: MAX_SNAPSHOT_BYTES,
       maxBytes: MAX_SNAPSHOT_BYTES,
       gitTimeoutMs: 800,
       includeGit: resolveSnapshotIncludesGit(process.env)
-    });
-    if (!snapshot) {
+    }) : "";
+    const context = [snapshot, workLog].filter(Boolean).join("\n\n");
+    if (!context) {
       writeAndExit("{}\n");
       return;
     }
@@ -1642,7 +1754,7 @@ async function main() {
       `${JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "SessionStart",
-          additionalContext: snapshot
+          additionalContext: context
         }
       })}
 `

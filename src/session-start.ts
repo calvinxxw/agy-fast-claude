@@ -3,6 +3,14 @@ import { fileURLToPath } from "node:url";
 import { buildWorkspaceSnapshot } from "./utils/snapshot.js";
 import { resolveSessionWorkspaceDir } from "./utils/session-workspace.js";
 import { applyClaudeCodeEnvDefaults, resolveSnapshotIncludesGit } from "./utils/claude-host.js";
+import {
+  isWorkLogEnabled,
+  pruneWorkLogs,
+  readWorkLog,
+  renderWorkLog,
+  resolveWorkLogDir,
+  workLogFile,
+} from "./utils/work-log.js";
 
 interface SessionStartPayload {
   cwd?: string;
@@ -18,6 +26,22 @@ interface SessionStartPayload {
   model_name?: string;
   hookEventName?: string;
   hook_event_name?: string;
+  session_id?: string;
+  source?: string;
+}
+
+/** The work log of an ongoing session, shown after `compact` / `resume`; "" otherwise. */
+async function workLogSection(payload: SessionStartPayload): Promise<string> {
+  if (!isWorkLogEnabled(process.env)) return "";
+  const dir = resolveWorkLogDir(process.env);
+  if (payload.source !== "compact" && payload.source !== "resume") {
+    await pruneWorkLogs(dir);
+    return "";
+  }
+  const file = workLogFile(dir, typeof payload.session_id === "string" ? payload.session_id : "");
+  if (!file) return "";
+  const cwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
+  return renderWorkLog(await readWorkLog(file), cwd);
 }
 
 const MAX_STDIN_BYTES = 256 * 1024;
@@ -153,19 +177,18 @@ async function main(): Promise<void> {
       process.env,
     );
 
-    if (!workspaceDir) {
-      writeAndExit("{}\n");
-      return;
-    }
+    const workLog = await workLogSection(payload).catch(() => "");
+    const snapshot = workspaceDir
+      ? await buildWorkspaceSnapshot(workspaceDir, {
+          maxChars: MAX_SNAPSHOT_BYTES,
+          maxBytes: MAX_SNAPSHOT_BYTES,
+          gitTimeoutMs: 800,
+          includeGit: resolveSnapshotIncludesGit(process.env),
+        })
+      : "";
+    const context = [snapshot, workLog].filter(Boolean).join("\n\n");
 
-    const snapshot = await buildWorkspaceSnapshot(workspaceDir, {
-      maxChars: MAX_SNAPSHOT_BYTES,
-      maxBytes: MAX_SNAPSHOT_BYTES,
-      gitTimeoutMs: 800,
-      includeGit: resolveSnapshotIncludesGit(process.env),
-    });
-
-    if (!snapshot) {
+    if (!context) {
       writeAndExit("{}\n");
       return;
     }
@@ -174,7 +197,7 @@ async function main(): Promise<void> {
       `${JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "SessionStart",
-          additionalContext: snapshot,
+          additionalContext: context,
         },
       })}
 `,

@@ -41,6 +41,7 @@ To try a local checkout: `claude --plugin-dir /path/to/agy-fast-claude/claude-pl
 | Server instructions | When to use each tool, its call shape, and how work splits with context-mode. Claude Code keeps them in the system prompt even while tools are deferred |
 | Always-loaded tools | `apply_edits` and `run_checks` carry `_meta["anthropic/alwaysLoad"]`, so they are callable without a ToolSearch round-trip; the other three stay deferred |
 | SessionStart hook | Project manifests and a 2-level layout via `hookSpecificOutput.additionalContext`. The git section is off because Claude Code injects its own gitStatus (`AGY_FAST_SNAPSHOT_GIT=on` restores it) |
+| Work log | A PostToolUse hook logs each `apply_edits` (files written, verify result) and `run_checks` (status per command) call for the session. After a compaction or resume, the SessionStart hook adds a short summary, since context-mode only journals MCP results over 4 KB and agy-fast's never are |
 | Skill | `agy-fast`: routing rules and the full argument shapes |
 
 ## Working with context-mode
@@ -54,7 +55,7 @@ To try a local checkout: `claude --plugin-dir /path/to/agy-fast-claude/claude-pl
 | Digging through one large output (logs, big JSON, web pages, one command's full output) | context-mode's `ctx_execute` / `ctx_search` |
 | A single edit or search | Built-in `Edit` / `Grep` |
 
-Edit files with `Edit` or `apply_edits`, not with `sed` inside a shell or `ctx_execute`: those edits miss the session's edit record.
+Edit files with `Edit` or `apply_edits`, not with `sed` inside a shell or `ctx_execute`: those skip the exact-target check and atomic rollback, and only `apply_edits` edits are kept in agy-fast's work log across compaction.
 
 ## The 5 MCP tools
 
@@ -80,6 +81,7 @@ Edit files with `Edit` or `apply_edits`, not with `sed` inside a shell or `ctx_e
 - Up to 12 non-interactive commands per call, `concurrency` 1–8, per-command timeouts up to 150 s within a 150 s call budget. A longer suite belongs in a background `Bash` call.
 - `compact` (default) reduces passing commands to one line and folds large failures head-and-tail so the first error and the final summary both survive; `full` keeps all output.
 - On Windows commands run under `cmd.exe`, not Git Bash, so write them without bash syntax.
+- The result has `isError: true` when any command failed, timed out or did not run.
 
 When a result has to be cut to fit, the full output is saved and the result ends with `Full output saved: <path>`; open it with `Read(offset, limit)` or `batch_search` on that path.
 
@@ -96,6 +98,8 @@ Set these in the environment Claude Code starts with.
 | `AGY_FAST_ALWAYS_LOAD` | `apply_edits,run_checks` | Tools Claude Code keeps loaded; comma list or `off` |
 | `AGY_FAST_SNAPSHOT_GIT` | `off` | `on` adds git branch/status/commits to the SessionStart snapshot |
 | `AGY_FAST_ALLOW_OUTSIDE_CWD` | unset | `1` lets `apply_edits` write outside the workspace |
+| `AGY_FAST_WORK_LOG` | on | `off` stops the work log and its SessionStart summary |
+| `AGY_FAST_WORK_LOG_DIR` | `<cache dir>/work-log` | Work log location; logs untouched for 7 days are pruned |
 
 ## Development
 

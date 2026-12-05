@@ -7,6 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
+### Added
+
+- **Work log across compaction**: a PostToolUse/PostToolUseFailure hook (`dist/work-log-hook.mjs`) logs each `apply_edits` and `run_checks` call per session, and the SessionStart hook adds a short summary after `compact` / `resume`. context-mode journals native Edit/Bash calls but only MCP results over 4 KB, so agy-fast's edits and checks used to drop out of its resume. `AGY_FAST_WORK_LOG=off` and `AGY_FAST_WORK_LOG_DIR` control it.
+
+### Changed
+
+- `run_checks` returns `isError: true` when any command failed, timed out or did not run (it was always `false`).
+- The server instructions no longer claim that sed edits miss an edit record that `apply_edits` edits reach; they name the real differences.
+
 ## [0.4.0] - 2026-12-05
 
 Claude Code only. Entries below 0.3.8 describe the Antigravity plugin this project started from.

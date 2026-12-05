@@ -376,6 +376,8 @@ export async function runChecks(
     );
   }
   const summaryHeader = `Checks: ${counts.join(", ")} (wall: ${wallMs}ms)`;
+  // A failed or not-run check marks the whole call as an error so the host (and its hooks) see it.
+  const isError = passedCount < outcomes.length;
 
   const separator = "\n\n";
   const capCmdDisplay = (cmd: string, maxCmdChars: number, maxCmdBytes: number): string => {
@@ -918,13 +920,13 @@ export async function runChecks(
           withFooter.length <= maxChars &&
           Buffer.byteLength(withFooter, "utf8") <= maxBytes
         ) {
-          return { text: withFooter, isError: false };
+          return { text: withFooter, isError };
         }
       }
     }
   }
 
-  return { text: initial.text, isError: false };
+  return { text: initial.text, isError };
 }
 
 function buildRunChecksSpillContent(

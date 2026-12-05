@@ -21,6 +21,11 @@ const entrypoints = [
     out: path.join(distDir, "session-start.mjs"),
     banner: "// agy-fast SessionStart Hook (bundled zero-dependency ESM)\n",
   },
+  {
+    in: path.join(rootDir, "src", "work-log-hook.ts"),
+    out: path.join(distDir, "work-log-hook.mjs"),
+    banner: "// agy-fast PostToolUse work-log Hook (bundled zero-dependency ESM)\n",
+  },
 ];
 
 await fs.mkdir(distDir, { recursive: true });

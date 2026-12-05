@@ -1,0 +1,214 @@
+// agy-fast PostToolUse work-log Hook (bundled zero-dependency ESM)
+
+
+// src/utils/claude-host.ts
+import os from "node:os";
+import path from "node:path";
+var DEFAULT_INLINE_MAX_BYTES = 3800;
+var MAX_INLINE_MAX_BYTES = 8800;
+var MIN_INLINE_MAX_BYTES = 2e3;
+var ALWAYS_LOAD_DEFAULT = Object.freeze(["apply_edits", "run_checks"]);
+function resolveInlineMaxBytes(env = process.env) {
+  const raw = env.AGY_FAST_INLINE_MAX_BYTES?.trim();
+  if (raw) {
+    const n = Number(raw);
+    if (Number.isFinite(n)) {
+      return Math.max(MIN_INLINE_MAX_BYTES, Math.min(MAX_INLINE_MAX_BYTES, Math.trunc(n)));
+    }
+  }
+  return DEFAULT_INLINE_MAX_BYTES;
+}
+function homeDir(env) {
+  const fromEnv = process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
+  if (fromEnv && fromEnv.trim()) return fromEnv.trim();
+  try {
+    return os.homedir();
+  } catch {
+    return "";
+  }
+}
+function isUsableAbsolute(p) {
+  return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
+}
+function defaultCacheDir(env = process.env) {
+  const data = env.CLAUDE_PLUGIN_DATA?.trim();
+  if (isUsableAbsolute(data)) return data;
+  const home = homeDir(env);
+  return home ? path.join(home, ".claude", "cache", "agy-fast") : void 0;
+}
+function applyClaudeCodeEnvDefaults(env = process.env) {
+  if (!isUsableAbsolute(env.AGY_FAST_CACHE_DIR)) {
+    const dir = defaultCacheDir(env);
+    if (dir) env.AGY_FAST_CACHE_DIR = dir;
+    else delete env.AGY_FAST_CACHE_DIR;
+  }
+}
+function resolveHostTerms(env = process.env) {
+  const inlineMaxBytes = resolveInlineMaxBytes(env);
+  const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
+  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+  return {
+    inlineMaxBytes,
+    capLabel,
+    rangedRead: "Read(offset, limit)",
+    shell: "Bash",
+    cwdNote: "cwd defaults to the project root; set it for paths outside",
+    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+    sliceTruncationTip: `
+[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+  };
+}
+var HOST_TERMS = resolveHostTerms();
+
+// src/utils/work-log.ts
+import { promises as fs } from "node:fs";
+import os2 from "node:os";
+import path2 from "node:path";
+var WORK_LOG_TOOL_RE = /^mcp__plugin_agy-fast_[^_]+__(apply_edits|run_checks)$/;
+var MAX_LOG_BYTES = 256 * 1024;
+var MAX_CMD_CHARS = 80;
+var STALE_MS = 7 * 24 * 60 * 60 * 1e3;
+function isWorkLogEnabled(env) {
+  const v = (env.AGY_FAST_WORK_LOG ?? "").trim().toLowerCase();
+  return !(v === "off" || v === "0" || v === "false");
+}
+function resolveWorkLogDir(env) {
+  const explicit = env.AGY_FAST_WORK_LOG_DIR?.trim();
+  if (explicit) return path2.resolve(explicit);
+  const cache = env.AGY_FAST_CACHE_DIR?.trim() || env.CLAUDE_PLUGIN_DATA?.trim();
+  if (cache) return path2.join(path2.resolve(cache), "work-log");
+  return path2.join(os2.homedir(), ".claude", "cache", "agy-fast", "work-log");
+}
+function workLogFile(dir, sessionId) {
+  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 128);
+  return safe ? path2.join(dir, `${safe}.jsonl`) : null;
+}
+function responseText(value) {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(responseText).join("");
+  if (value && typeof value === "object") {
+    const obj = value;
+    if (typeof obj.text === "string") return obj.text;
+    if (Array.isArray(obj.content)) return responseText(obj.content);
+    if (typeof obj.result === "string") return obj.result;
+  }
+  return "";
+}
+function asObject(value) {
+  if (typeof value === "string") {
+    try {
+      return asObject(JSON.parse(value));
+    } catch {
+      return null;
+    }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function asArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+function entryPath(entry) {
+  for (const key of ["path", "file_path"]) {
+    const v = entry[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return null;
+}
+function clip(text, max) {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 3)}...`;
+}
+function buildWorkLogEntry(payload, now = Date.now()) {
+  const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "";
+  const match = WORK_LOG_TOOL_RE.exec(toolName);
+  if (!match) return null;
+  const input = asObject(payload.tool_input) ?? {};
+  const text = responseText(payload.tool_response) || responseText(payload.error);
+  if (match[1] === "apply_edits") {
+    if (input.dryRun === true || !/^Applied edits to \d+ file/.test(text)) return null;
+    const baseCwd = typeof input.cwd === "string" && input.cwd.trim() || typeof payload.cwd === "string" && payload.cwd || "";
+    const raw = asArray(input.edits).map(asObject).filter((e) => e !== null);
+    if (raw.length === 0) raw.push(input);
+    const files = [
+      ...new Set(
+        raw.map(entryPath).filter((p) => p !== null).map((p) => baseCwd ? path2.resolve(baseCwd, p) : p)
+      )
+    ];
+    if (files.length === 0) return null;
+    const verify = /(?:^|\n)Verify \[(PASS|FAIL|TIMEOUT|ERROR)\b/.exec(text)?.[1];
+    return verify ? { t: now, tool: "apply_edits", files, verify } : { t: now, tool: "apply_edits", files };
+  }
+  const summary = /^Checks: [^\n]*/.exec(text)?.[0].replace(/ \(wall: \d+ms\)$/, "");
+  if (!summary) return null;
+  const commands = asArray(input.commands).map(asObject).filter((c) => c !== null && typeof c.command === "string");
+  const allPassed = /^Checks: (\d+)\/\1 passed/.test(summary);
+  const checks = commands.map((c, i) => {
+    const name = typeof c.name === "string" && c.name.trim() || `check-${i + 1}`;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const badge = new RegExp(`\\[(PASS|FAIL|TIMEOUT|ERROR|NOT RUN)\\b[^\\]\\n]*\\] ${escaped}(?:\\s|$)`).exec(text);
+    return { command: clip(String(c.command), MAX_CMD_CHARS), status: badge?.[1] ?? (allPassed ? "PASS" : "?") };
+  });
+  return { t: now, tool: "run_checks", summary, checks };
+}
+async function appendWorkLogEntry(file, entry) {
+  await fs.mkdir(path2.dirname(file), { recursive: true });
+  const size = await fs.stat(file).then((s) => s.size, () => 0);
+  if (size > MAX_LOG_BYTES) return;
+  await fs.appendFile(file, `${JSON.stringify(entry)}
+`, "utf8");
+}
+
+// src/work-log-hook.ts
+var MAX_STDIN_BYTES = 1024 * 1024;
+function readStdin(timeoutMs = 2e3) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.removeAllListeners("data");
+      process.stdin.on("error", () => {
+      });
+      process.stdin.pause();
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    timer.unref();
+    process.stdin.on("data", (chunk) => {
+      if (total + chunk.length > MAX_STDIN_BYTES) {
+        chunks.push(chunk.subarray(0, Math.max(0, MAX_STDIN_BYTES - total)));
+        finish();
+        return;
+      }
+      chunks.push(chunk);
+      total += chunk.length;
+    });
+    process.stdin.on("end", finish);
+    process.stdin.on("error", finish);
+  });
+}
+async function main() {
+  try {
+    applyClaudeCodeEnvDefaults(process.env);
+    if (!isWorkLogEnabled(process.env)) return;
+    const payload = JSON.parse(await readStdin());
+    const sessionId = typeof payload.session_id === "string" ? payload.session_id : "";
+    const file = workLogFile(resolveWorkLogDir(process.env), sessionId);
+    const entry = file ? buildWorkLogEntry(payload) : null;
+    if (file && entry) await appendWorkLogEntry(file, entry);
+  } catch {
+  }
+}
+void main().finally(() => process.exit(0));

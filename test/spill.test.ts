@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { runApplyEdits } from "../src/tools/apply-edits.js";
 import { runBatchSearch } from "../src/tools/batch-search.js";
 import { runChecks } from "../src/tools/run-checks.js";
+import { assertChecksFlag } from "./helpers/checks.js";
 import {
   DEFAULT_INLINE_MAX_BYTES,
   truncateHeadTailWithByteNotice,
@@ -97,7 +98,7 @@ describe("spill-on-overflow (Issue #80)", () => {
           { name: "ok-fail", command: await writeScript("ok-fail.mjs", ["console.error('Error: tiny');", "process.exitCode = 1;"]) },
         ],
       });
-      assert.equal(smallCompact.isError, false);
+      assertChecksFlag(smallCompact);
       assert.equal(extractSpillPath(smallCompact.text), null);
       assert.deepEqual(await listSpillFiles(cacheDir), []);
 
@@ -107,7 +108,7 @@ describe("spill-on-overflow (Issue #80)", () => {
           { name: "small-full", command: await writeScript("small-full.mjs", ["console.log('alpha');", "console.log('beta');"]) },
         ],
       });
-      assert.equal(smallFull.isError, false);
+      assertChecksFlag(smallFull);
       assert.equal(extractSpillPath(smallFull.text), null);
       assert.deepEqual(await listSpillFiles(cacheDir), []);
 
@@ -129,7 +130,7 @@ describe("spill-on-overflow (Issue #80)", () => {
           { name: "fail-big", command: asciiFailCmd },
         ],
       });
-      assert.equal(compactRes.isError, false);
+      assertChecksFlag(compactRes);
       assert.ok(compactRes.text.length <= 8_000, `got ${compactRes.text.length}`);
       assert.ok(Buffer.byteLength(compactRes.text, "utf8") <= DEFAULT_INLINE_MAX_BYTES);
       assert.match(compactRes.text, /ROOT_HEAD_MARKER/);
@@ -156,7 +157,7 @@ describe("spill-on-overflow (Issue #80)", () => {
           { name: "full-2", command: full2Cmd },
         ],
       });
-      assert.equal(fullRes.isError, false);
+      assertChecksFlag(fullRes);
       assert.ok(fullRes.text.length <= 8_000);
       assert.ok(Buffer.byteLength(fullRes.text, "utf8") <= DEFAULT_INLINE_MAX_BYTES);
       assert.match(fullRes.text, /\[truncated: folded /);
@@ -179,7 +180,7 @@ describe("spill-on-overflow (Issue #80)", () => {
           outputMode: mode,
           commands: [{ name: `cjk-${mode}`, command: cjkCmd }],
         });
-        assert.equal(res.isError, false);
+        assertChecksFlag(res);
         assert.ok(
           Buffer.byteLength(res.text, "utf8") <= DEFAULT_INLINE_MAX_BYTES,
           `mode=${mode} exceeded 8800B: ${Buffer.byteLength(res.text, "utf8")}`,
