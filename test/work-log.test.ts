@@ -195,15 +195,21 @@ describe("work log", () => {
     const logged = await readWorkLog(workLogFile(logDir, sessionId)!);
     assert.equal(logged.length, 1);
 
-    const start = (source: string) =>
-      runScript("session-start.mjs", JSON.stringify({ session_id: sessionId, cwd: workDir, source }), env);
+    const start = (source: string, sid = sessionId) =>
+      runScript("session-start.mjs", JSON.stringify({ session_id: sid, cwd: workDir, source }), env);
     const compact = await start("compact");
     assert.equal(compact.code, 0);
     const ctx = JSON.parse(compact.stdout).hookSpecificOutput.additionalContext as string;
     assert.match(ctx, /agy-fast work log/);
     assert.match(ctx, /Edited with apply_edits \(1, newest first\): a\.ts/);
+    assert.doesNotMatch(ctx, /\[agy-fast startup snapshot\]/);
+
+    const resumeEmpty = await start("resume", "sess-no-log");
+    assert.equal(resumeEmpty.code, 0);
+    assert.deepEqual(JSON.parse(resumeEmpty.stdout), {});
 
     const fresh = await start("startup");
+    assert.match(fresh.stdout, /\[agy-fast startup snapshot\]/);
     assert.doesNotMatch(fresh.stdout, /agy-fast work log/);
   });
 

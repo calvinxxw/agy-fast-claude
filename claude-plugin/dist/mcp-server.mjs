@@ -3977,7 +3977,7 @@ async function writePlannedFiles(plans) {
       throw new Error(formatErrorBulletsWithinBytes(
         "Write failed (rollback incomplete; inspect affected files before retrying):",
         [`Original write error: ${message}`, ...rollbackFailures],
-        DEFAULT_INLINE_MAX_BYTES2
+        HOST_TERMS.inlineMaxBytes
       ));
     }
     throw new Error(`Write failed (changes rolled back): ${message}`);
@@ -4842,7 +4842,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
     const formatted = formatErrorBulletsWithinBytes(
       "Validation failed (0 files modified):",
       errors,
-      DEFAULT_INLINE_MAX_BYTES2 - exampleSuffixBytes
+      HOST_TERMS.inlineMaxBytes - exampleSuffixBytes
     );
     return {
       text: withValidationExample(formatted, TOOL_VALIDATION_EXAMPLES.apply_edits),
@@ -5036,7 +5036,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
       const formatted = formatErrorBulletsWithinBytes(
         prefix,
         errors,
-        DEFAULT_INLINE_MAX_BYTES2 - exampleSuffixBytes
+        HOST_TERMS.inlineMaxBytes - exampleSuffixBytes
       );
       return {
         text: withValidationExample(formatted, TOOL_VALIDATION_EXAMPLES.apply_edits),
@@ -5044,7 +5044,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
       };
     }
     return {
-      text: formatErrorBulletsWithinBytes(prefix, errors, DEFAULT_INLINE_MAX_BYTES2),
+      text: formatErrorBulletsWithinBytes(prefix, errors, HOST_TERMS.inlineMaxBytes),
       isError: true
     };
   }
@@ -5053,7 +5053,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
       await commitPlannedWrites(plans);
     } catch (err) {
       return {
-        text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), DEFAULT_INLINE_MAX_BYTES2),
+        text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), HOST_TERMS.inlineMaxBytes),
         isError: true
       };
     }
@@ -5082,7 +5082,7 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
         noOpCount,
         dryRun: Boolean(input.dryRun),
         verifySkipped: Boolean(!input.dryRun && validatedVerify),
-        maxBytes: DEFAULT_INLINE_MAX_BYTES2
+        maxBytes: HOST_TERMS.inlineMaxBytes
       }),
       isError: true
     };
@@ -5121,14 +5121,14 @@ ${summaryLines.join("\n")}`;
     const minApplied = `${verifyScopedHeader} (${formatAppliedSummaryCompact(summaryLines.length, noOpCount, false)}; list omitted to preserve verify diagnostics)`;
     const reservedForApplied = status === "PASS" ? Math.min(
       Buffer.byteLength(appliedFull, "utf8"),
-      DEFAULT_INLINE_MAX_BYTES2 - 512
+      HOST_TERMS.inlineMaxBytes - 512
     ) : Math.min(
       Buffer.byteLength(verifyAppliedFull, "utf8"),
       Buffer.byteLength(minApplied, "utf8")
     );
     const maxVerifyBodyBytes = Math.max(
       256,
-      DEFAULT_INLINE_MAX_BYTES2 - reservedForApplied - Buffer.byteLength(verifyPrefix, "utf8")
+      HOST_TERMS.inlineMaxBytes - reservedForApplied - Buffer.byteLength(verifyPrefix, "utf8")
     );
     const renderVerifyResponse = (bodyCharLimit, bodyByteLimit, totalByteLimit) => {
       let targetChars = Math.min(bodyCharLimit, bodyByteLimit);
@@ -5177,7 +5177,7 @@ ${summaryLines.join("\n")}`;
     const initialVerify = renderVerifyResponse(
       maxVerifyChars,
       maxVerifyBodyBytes,
-      DEFAULT_INLINE_MAX_BYTES2
+      HOST_TERMS.inlineMaxBytes
     );
     let finalText = initialVerify.text;
     let appliedSection = initialVerify.appliedSection;
@@ -5194,8 +5194,8 @@ ${rawVerifyBody}
       const reservation = reserveSpill({
         tool: "apply_edits",
         rawContent: rawVerifySpill,
-        totalMaxChars: Math.min(maxVerifyChars, DEFAULT_INLINE_MAX_BYTES2),
-        totalMaxBytes: DEFAULT_INLINE_MAX_BYTES2,
+        totalMaxChars: Math.min(maxVerifyChars, HOST_TERMS.inlineMaxBytes),
+        totalMaxBytes: HOST_TERMS.inlineMaxBytes,
         availableBodyChars: maxVerifyChars,
         availableBodyBytes: maxVerifyBodyBytes,
         minBodyChars: 240,
@@ -5207,10 +5207,10 @@ ${rawVerifyBody}
           const reduced = renderVerifyResponse(
             maxVerifyChars - reservation.footerChars,
             maxVerifyBodyBytes - reservation.footerBytes,
-            DEFAULT_INLINE_MAX_BYTES2 - reservation.footerBytes
+            HOST_TERMS.inlineMaxBytes - reservation.footerBytes
           );
           const withFooter = `${reduced.text}${footer}`;
-          if (Buffer.byteLength(withFooter, "utf8") <= DEFAULT_INLINE_MAX_BYTES2) {
+          if (Buffer.byteLength(withFooter, "utf8") <= HOST_TERMS.inlineMaxBytes) {
             finalText = reduced.text;
             spillFooter = footer;
             appliedSection = reduced.appliedSection;
@@ -5221,7 +5221,7 @@ ${rawVerifyBody}
     if (includeDiff && status === "PASS" && appliedSection === appliedFull) {
       const diffBlocks = plans.map((p) => p.diffText).filter((d) => Boolean(d));
       if (diffBlocks.length > 0) {
-        const remaining = DEFAULT_INLINE_MAX_BYTES2 - Buffer.byteLength(finalText, "utf8") - Buffer.byteLength(spillFooter, "utf8") - 2;
+        const remaining = HOST_TERMS.inlineMaxBytes - Buffer.byteLength(finalText, "utf8") - Buffer.byteLength(spillFooter, "utf8") - 2;
         const packedDiff = packCompactDiffsWithinBudget(diffBlocks, remaining);
         if (packedDiff) {
           finalText = `${finalText}
@@ -5238,8 +5238,8 @@ ${packedDiff}`;
   if (includeDiff) {
     const diffBlocks = plans.map((p) => p.diffText).filter((d) => Boolean(d));
     const appliedBytes = Buffer.byteLength(appliedFull, "utf8");
-    if (diffBlocks.length > 0 && appliedBytes <= DEFAULT_INLINE_MAX_BYTES2) {
-      const remaining = DEFAULT_INLINE_MAX_BYTES2 - appliedBytes - 2;
+    if (diffBlocks.length > 0 && appliedBytes <= HOST_TERMS.inlineMaxBytes) {
+      const remaining = HOST_TERMS.inlineMaxBytes - appliedBytes - 2;
       const packedDiff = packCompactDiffsWithinBudget(diffBlocks, remaining);
       if (packedDiff) {
         return {
@@ -5252,7 +5252,7 @@ ${packedDiff}`,
     }
   }
   return {
-    text: truncateWithByteNotice(appliedFull, DEFAULT_INLINE_MAX_BYTES2),
+    text: truncateWithByteNotice(appliedFull, HOST_TERMS.inlineMaxBytes),
     isError: false
   };
 }
@@ -12855,7 +12855,7 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = true ? "0.4.5" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.4.6" : "0.0.0-dev";
 var DEFAULT_PLUGIN_ROOT = path9.resolve(
   path9.dirname(fileURLToPath2(import.meta.url)),
   ".."

@@ -19,7 +19,6 @@ import {
   toPosixPath,
 } from "../utils/fs-utils.js";
 import {
-  DEFAULT_INLINE_MAX_BYTES,
   fitSectionsToByteBudget,
   formatExitFailureLabel,
   normalizeTerminalOutput,
@@ -1486,7 +1485,7 @@ async function writePlannedFiles(plans: PlannedWrite[]): Promise<void> {
       throw new Error(formatErrorBulletsWithinBytes(
         "Write failed (rollback incomplete; inspect affected files before retrying):",
         [`Original write error: ${message}`, ...rollbackFailures],
-        DEFAULT_INLINE_MAX_BYTES,
+        HOST_TERMS.inlineMaxBytes,
       ));
     }
     throw new Error(`Write failed (changes rolled back): ${message}`);
@@ -2573,7 +2572,7 @@ export async function runApplyEdits(
     const formatted = formatErrorBulletsWithinBytes(
       "Validation failed (0 files modified):",
       errors,
-      DEFAULT_INLINE_MAX_BYTES - exampleSuffixBytes,
+      HOST_TERMS.inlineMaxBytes - exampleSuffixBytes,
     );
     return {
       text: withValidationExample(formatted, TOOL_VALIDATION_EXAMPLES.apply_edits),
@@ -2803,7 +2802,7 @@ export async function runApplyEdits(
       const formatted = formatErrorBulletsWithinBytes(
         prefix,
         errors,
-        DEFAULT_INLINE_MAX_BYTES - exampleSuffixBytes,
+        HOST_TERMS.inlineMaxBytes - exampleSuffixBytes,
       );
       return {
         text: withValidationExample(formatted, TOOL_VALIDATION_EXAMPLES.apply_edits),
@@ -2811,7 +2810,7 @@ export async function runApplyEdits(
       };
     }
     return {
-      text: formatErrorBulletsWithinBytes(prefix, errors, DEFAULT_INLINE_MAX_BYTES),
+      text: formatErrorBulletsWithinBytes(prefix, errors, HOST_TERMS.inlineMaxBytes),
       isError: true,
     };
   }
@@ -2822,7 +2821,7 @@ export async function runApplyEdits(
       await commitPlannedWrites(plans);
     } catch (err) {
       return {
-        text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), DEFAULT_INLINE_MAX_BYTES),
+        text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), HOST_TERMS.inlineMaxBytes),
         isError: true,
       };
     }
@@ -2860,7 +2859,7 @@ export async function runApplyEdits(
         noOpCount,
         dryRun: Boolean(input.dryRun),
         verifySkipped: Boolean(!input.dryRun && validatedVerify),
-        maxBytes: DEFAULT_INLINE_MAX_BYTES,
+        maxBytes: HOST_TERMS.inlineMaxBytes,
       }),
       isError: true,
     };
@@ -2926,7 +2925,7 @@ export async function runApplyEdits(
       status === "PASS"
         ? Math.min(
             Buffer.byteLength(appliedFull, "utf8"),
-            DEFAULT_INLINE_MAX_BYTES - 512,
+            HOST_TERMS.inlineMaxBytes - 512,
           )
         : Math.min(
             Buffer.byteLength(verifyAppliedFull, "utf8"),
@@ -2934,7 +2933,7 @@ export async function runApplyEdits(
           );
     const maxVerifyBodyBytes = Math.max(
       256,
-      DEFAULT_INLINE_MAX_BYTES -
+      HOST_TERMS.inlineMaxBytes -
         reservedForApplied -
         Buffer.byteLength(verifyPrefix, "utf8"),
     );
@@ -2993,7 +2992,7 @@ export async function runApplyEdits(
     const initialVerify = renderVerifyResponse(
       maxVerifyChars,
       maxVerifyBodyBytes,
-      DEFAULT_INLINE_MAX_BYTES,
+      HOST_TERMS.inlineMaxBytes,
     );
     let finalText = initialVerify.text;
     let appliedSection = initialVerify.appliedSection;
@@ -3014,8 +3013,8 @@ export async function runApplyEdits(
       const reservation = reserveSpill({
         tool: "apply_edits",
         rawContent: rawVerifySpill,
-        totalMaxChars: Math.min(maxVerifyChars, DEFAULT_INLINE_MAX_BYTES),
-        totalMaxBytes: DEFAULT_INLINE_MAX_BYTES,
+        totalMaxChars: Math.min(maxVerifyChars, HOST_TERMS.inlineMaxBytes),
+        totalMaxBytes: HOST_TERMS.inlineMaxBytes,
         availableBodyChars: maxVerifyChars,
         availableBodyBytes: maxVerifyBodyBytes,
         minBodyChars: 240,
@@ -3027,10 +3026,10 @@ export async function runApplyEdits(
           const reduced = renderVerifyResponse(
             maxVerifyChars - reservation.footerChars,
             maxVerifyBodyBytes - reservation.footerBytes,
-            DEFAULT_INLINE_MAX_BYTES - reservation.footerBytes,
+            HOST_TERMS.inlineMaxBytes - reservation.footerBytes,
           );
           const withFooter = `${reduced.text}${footer}`;
-          if (Buffer.byteLength(withFooter, "utf8") <= DEFAULT_INLINE_MAX_BYTES) {
+          if (Buffer.byteLength(withFooter, "utf8") <= HOST_TERMS.inlineMaxBytes) {
             finalText = reduced.text;
             spillFooter = footer;
             appliedSection = reduced.appliedSection;
@@ -3047,7 +3046,7 @@ export async function runApplyEdits(
         .filter((d): d is string => Boolean(d));
       if (diffBlocks.length > 0) {
         const remaining =
-          DEFAULT_INLINE_MAX_BYTES -
+          HOST_TERMS.inlineMaxBytes -
           Buffer.byteLength(finalText, "utf8") -
           Buffer.byteLength(spillFooter, "utf8") -
           2;
@@ -3069,8 +3068,8 @@ export async function runApplyEdits(
       .map((p) => p.diffText)
       .filter((d): d is string => Boolean(d));
     const appliedBytes = Buffer.byteLength(appliedFull, "utf8");
-    if (diffBlocks.length > 0 && appliedBytes <= DEFAULT_INLINE_MAX_BYTES) {
-      const remaining = DEFAULT_INLINE_MAX_BYTES - appliedBytes - 2;
+    if (diffBlocks.length > 0 && appliedBytes <= HOST_TERMS.inlineMaxBytes) {
+      const remaining = HOST_TERMS.inlineMaxBytes - appliedBytes - 2;
       const packedDiff = packCompactDiffsWithinBudget(diffBlocks, remaining);
       if (packedDiff) {
         return {
@@ -3082,7 +3081,7 @@ export async function runApplyEdits(
   }
 
   return {
-    text: truncateWithByteNotice(appliedFull, DEFAULT_INLINE_MAX_BYTES),
+    text: truncateWithByteNotice(appliedFull, HOST_TERMS.inlineMaxBytes),
     isError: false,
   };
 }

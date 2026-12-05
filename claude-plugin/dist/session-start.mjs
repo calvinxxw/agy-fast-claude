@@ -1742,22 +1742,26 @@ async function main() {
       writeAndExit("{}\n");
       return;
     }
-    const pluginDir = path6.resolve(
-      path6.dirname(fileURLToPath(import.meta.url)),
-      ".."
-    );
-    const workspaceDir = await resolveSessionWorkspaceDir(
-      payload,
-      pluginDir,
-      process.env
-    );
+    const isContinuity = payload.source === "compact" || payload.source === "resume";
     const workLog = await workLogSection(payload).catch(() => "");
-    const snapshot = workspaceDir ? await buildWorkspaceSnapshot(workspaceDir, {
-      maxChars: MAX_SNAPSHOT_BYTES,
-      maxBytes: MAX_SNAPSHOT_BYTES,
-      gitTimeoutMs: 800,
-      includeGit: resolveSnapshotIncludesGit(process.env)
-    }) : "";
+    let snapshot = "";
+    if (!isContinuity) {
+      const pluginDir = path6.resolve(
+        path6.dirname(fileURLToPath(import.meta.url)),
+        ".."
+      );
+      const workspaceDir = await resolveSessionWorkspaceDir(
+        payload,
+        pluginDir,
+        process.env
+      );
+      snapshot = workspaceDir ? await buildWorkspaceSnapshot(workspaceDir, {
+        maxChars: MAX_SNAPSHOT_BYTES,
+        maxBytes: MAX_SNAPSHOT_BYTES,
+        gitTimeoutMs: 800,
+        includeGit: resolveSnapshotIncludesGit(process.env)
+      }) ?? "" : "";
+    }
     const context = [snapshot, workLog].filter(Boolean).join("\n\n");
     if (!context) {
       writeAndExit("{}\n");

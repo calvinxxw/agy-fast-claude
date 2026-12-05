@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-05
+
+### Changed
+
+- **Slimmer `compact` / `resume` SessionStart hook**: `session-start` now skips rescanning and re-emitting the top-level workspace tree snapshot on `compact` and `resume`, keeping only `[agy-fast work log]` (or `{}` when no work log exists) to reduce duplicate context overhead alongside `context-mode`.
+- **Consistent inline byte cap in `apply_edits`**: unified all remaining `DEFAULT_INLINE_MAX_BYTES` references in `src/tools/apply-edits.ts` to `HOST_TERMS.inlineMaxBytes`.
+
 ## [0.4.5] - 2026-12-05
 
 ### Fixed

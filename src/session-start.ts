@@ -167,25 +167,28 @@ async function main(): Promise<void> {
       return;
     }
 
-    const pluginDir = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "..",
-    );
-    const workspaceDir = await resolveSessionWorkspaceDir(
-      payload,
-      pluginDir,
-      process.env,
-    );
-
+    const isContinuity = payload.source === "compact" || payload.source === "resume";
     const workLog = await workLogSection(payload).catch(() => "");
-    const snapshot = workspaceDir
-      ? await buildWorkspaceSnapshot(workspaceDir, {
-          maxChars: MAX_SNAPSHOT_BYTES,
-          maxBytes: MAX_SNAPSHOT_BYTES,
-          gitTimeoutMs: 800,
-          includeGit: resolveSnapshotIncludesGit(process.env),
-        })
-      : "";
+    let snapshot = "";
+    if (!isContinuity) {
+      const pluginDir = path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "..",
+      );
+      const workspaceDir = await resolveSessionWorkspaceDir(
+        payload,
+        pluginDir,
+        process.env,
+      );
+      snapshot = workspaceDir
+        ? ((await buildWorkspaceSnapshot(workspaceDir, {
+            maxChars: MAX_SNAPSHOT_BYTES,
+            maxBytes: MAX_SNAPSHOT_BYTES,
+            gitTimeoutMs: 800,
+            includeGit: resolveSnapshotIncludesGit(process.env),
+          })) ?? "")
+        : "";
+    }
     const context = [snapshot, workLog].filter(Boolean).join("\n\n");
 
     if (!context) {
