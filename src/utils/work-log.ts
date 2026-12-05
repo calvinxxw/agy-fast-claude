@@ -9,6 +9,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { defaultCacheDir } from "./claude-host.js";
 
 export const WORK_LOG_TOOL_RE = /^mcp__plugin_agy-fast_[^_]+__(apply_edits|run_checks)$/;
 
@@ -53,8 +54,8 @@ export function isWorkLogEnabled(env: NodeJS.ProcessEnv): boolean {
 export function resolveWorkLogDir(env: NodeJS.ProcessEnv): string {
   const explicit = env.AGY_FAST_WORK_LOG_DIR?.trim();
   if (explicit) return path.resolve(explicit);
-  // Same base as spill files: AGY_FAST_CACHE_DIR (set from CLAUDE_PLUGIN_DATA by the entry points).
-  const cache = env.AGY_FAST_CACHE_DIR?.trim() || env.CLAUDE_PLUGIN_DATA?.trim();
+  // Same base as spill files: AGY_FAST_CACHE_DIR (or our own CLAUDE_PLUGIN_DATA via defaultCacheDir).
+  const cache = env.AGY_FAST_CACHE_DIR?.trim() || defaultCacheDir(env);
   if (cache) return path.join(path.resolve(cache), "work-log");
   return path.join(os.homedir(), ".claude", "cache", "agy-fast", "work-log");
 }
@@ -288,12 +289,19 @@ export function renderWorkLog(entries: WorkLogEntry[], cwd?: string): string {
         fileLast.delete(k);
         fileLast.set(k, f);
       }
-      if (e.verify) lastVerify = e.verify;
+      // Newer unverified edits supersede any earlier apply_edits verify outcome (PASS or FAIL).
+      lastVerify = e.verify;
     } else {
       lastSummary = e.summary;
       for (const c of e.checks) {
         checkLast.delete(c.command);
         checkLast.set(c.command, c.status);
+      }
+      const allPassed =
+        /^Checks: (\d+)\/\1 passed/.test(e.summary) &&
+        e.checks.every((c) => c.status === "PASS");
+      if (allPassed && lastVerify && lastVerify !== "PASS") {
+        lastVerify = undefined;
       }
     }
   }

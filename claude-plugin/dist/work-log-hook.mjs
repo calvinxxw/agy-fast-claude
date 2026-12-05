@@ -30,9 +30,13 @@ function homeDir(env) {
 function isUsableAbsolute(p) {
   return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
 }
+function isOwnPluginDataDir(p) {
+  const base = path.basename(path.resolve(p));
+  return /agy-fast/i.test(base);
+}
 function defaultCacheDir(env = process.env) {
   const data = env.CLAUDE_PLUGIN_DATA?.trim();
-  if (isUsableAbsolute(data)) return data;
+  if (isUsableAbsolute(data) && isOwnPluginDataDir(data)) return data;
   const home = homeDir(env);
   return home ? path.join(home, ".claude", "cache", "agy-fast") : void 0;
 }
@@ -46,16 +50,16 @@ function applyClaudeCodeEnvDefaults(env = process.env) {
 function resolveHostTerms(env = process.env) {
   const inlineMaxBytes = resolveInlineMaxBytes(env);
   const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
-  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+  const rangedReadAdvice = "parallel Read(offset, limit) of ~120-200 lines (ranged Read bypasses context-mode's 4KB cap)";
   return {
     inlineMaxBytes,
     capLabel,
     rangedRead: "Read(offset, limit)",
     shell: "Bash",
     cwdNote: "cwd defaults to the project root; set it for paths outside",
-    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+    bulkReadAdvice: `For more known lines, use ${rangedReadAdvice}.`,
     sliceTruncationTip: `
-[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+[tip: inline output is capped at ${capLabel}; read the rest with ${rangedReadAdvice}]`
   };
 }
 var HOST_TERMS = resolveHostTerms();
@@ -75,7 +79,7 @@ function isWorkLogEnabled(env) {
 function resolveWorkLogDir(env) {
   const explicit = env.AGY_FAST_WORK_LOG_DIR?.trim();
   if (explicit) return path2.resolve(explicit);
-  const cache = env.AGY_FAST_CACHE_DIR?.trim() || env.CLAUDE_PLUGIN_DATA?.trim();
+  const cache = env.AGY_FAST_CACHE_DIR?.trim() || defaultCacheDir(env);
   if (cache) return path2.join(path2.resolve(cache), "work-log");
   return path2.join(os2.homedir(), ".claude", "cache", "agy-fast", "work-log");
 }

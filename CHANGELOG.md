@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-05
+
+### Fixed
+
+- **Stale work-log verify status**: `renderWorkLog` now clears an earlier `apply_edits` `last verify` status when superseded by a newer unverified `apply_edits` call, or when a subsequent all-pass `run_checks` clears a prior failed verify.
+- **Cross-plugin `CLAUDE_PLUGIN_DATA` spill guard**: `defaultCacheDir` and `resolveWorkLogDir` now only adopt `CLAUDE_PLUGIN_DATA` when its directory name belongs to `agy-fast`, falling back to `~/.claude/cache/agy-fast` when invoked via `--cli` inside another plugin's sandbox (such as `context-mode`'s `ctx_execute`).
+- **Accurate context-mode guidance & routing**: corrected `Read(offset, limit)` advice in server instructions, runtime tips, and `SKILL.md` (ranged `Read` bypasses context-mode's 4 KB cap while bare `Read` does not), fixed the subagent build note in `SKILL.md`, added explicit guidance against stitching `wc`/`grep`/`sed -n` in `Bash`, and warned against passing spill paths to bare `Read` or `ctx_execute(file:)` in server instructions.
+- **Claude Code tool names**: replaced leftover `edit_file / write_file` fallback wording in `apply_edits` corruption diagnostics with `Edit / Write`.
+
 ## [0.4.4] - 2026-12-05
 
 ### Fixed

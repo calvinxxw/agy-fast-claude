@@ -38,9 +38,13 @@ function homeDir(env) {
 function isUsableAbsolute(p) {
   return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
 }
+function isOwnPluginDataDir(p) {
+  const base = path.basename(path.resolve(p));
+  return /agy-fast/i.test(base);
+}
 function defaultCacheDir(env = process.env) {
   const data = env.CLAUDE_PLUGIN_DATA?.trim();
-  if (isUsableAbsolute(data)) return data;
+  if (isUsableAbsolute(data) && isOwnPluginDataDir(data)) return data;
   const home = homeDir(env);
   return home ? path.join(home, ".claude", "cache", "agy-fast") : void 0;
 }
@@ -54,16 +58,16 @@ function applyClaudeCodeEnvDefaults(env = process.env) {
 function resolveHostTerms(env = process.env) {
   const inlineMaxBytes = resolveInlineMaxBytes(env);
   const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
-  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+  const rangedReadAdvice = "parallel Read(offset, limit) of ~120-200 lines (ranged Read bypasses context-mode's 4KB cap)";
   return {
     inlineMaxBytes,
     capLabel,
     rangedRead: "Read(offset, limit)",
     shell: "Bash",
     cwdNote: "cwd defaults to the project root; set it for paths outside",
-    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+    bulkReadAdvice: `For more known lines, use ${rangedReadAdvice}.`,
     sliceTruncationTip: `
-[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+[tip: inline output is capped at ${capLabel}; read the rest with ${rangedReadAdvice}]`
   };
 }
 var HOST_TERMS = resolveHostTerms();
@@ -72,10 +76,10 @@ function serverInstructions(terms) {
     `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
     '- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:"<cmd>"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.',
     '- >=2 searches in one turn: batch_search {cwd?, queries:[{pattern, type?:"regex"(default)|"text"|"glob"|"fuzzy"|"git", path?, outputMode?:"files_with_matches"|"count"}]}. One search: Grep.',
-    `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:["path:40-90"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
+    `- Unknown file >~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:["path:40-90"]} or ${terms.rangedRead} (~120-200 lines; ranged Read bypasses context-mode's 4KB cap, bare Read does not). Never stitch wc/grep/sed -n in Bash.`,
     "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those skip the exact-target check and atomic rollback, and only apply_edits edits are kept in agy-fast's work log across compaction.",
     "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background; on Windows commands run under cmd.exe, so no bash syntax); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
-    `- A "Full output saved: <path>" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
+    `- A "Full output saved: <path>" footer: ${terms.rangedRead} or batch_search(path:<path>); never bare Read or ctx_execute(file:).`,
     "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project."
   ].join("\n");
 }
@@ -3985,7 +3989,7 @@ function corruptedEditsError(items) {
       header: "Validation failed (0 files modified)",
       toolName: "apply_edits",
       items,
-      fallbackAdvice: "fall back to built-in edit_file / write_file for this batch only. Use apply_edits again for the next batch."
+      fallbackAdvice: "fall back to built-in Edit / Write for this batch only. Use apply_edits again for the next batch."
     }),
     isError: true
   };
@@ -12851,7 +12855,7 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = true ? "0.4.4" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.4.5" : "0.0.0-dev";
 var DEFAULT_PLUGIN_ROOT = path9.resolve(
   path9.dirname(fileURLToPath2(import.meta.url)),
   ".."

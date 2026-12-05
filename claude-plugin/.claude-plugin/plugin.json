@@ -1,6 +1,6 @@
 {
   "name": "agy-fast",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Batched search, atomic multi-hunk edits, symbol-aware outlines/slices and concurrent checks over MCP, plus a fast SessionStart workspace snapshot. Output is budgeted to pass through context-mode untouched.",
   "author": {
     "name": "inkwhite",

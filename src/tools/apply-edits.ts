@@ -1500,7 +1500,7 @@ function corruptedEditsError(items: CorruptedItem[]): { text: string; isError: b
       toolName: "apply_edits",
       items,
       fallbackAdvice:
-        "fall back to built-in edit_file / write_file for this batch only. Use apply_edits again for the next batch.",
+        "fall back to built-in Edit / Write for this batch only. Use apply_edits again for the next batch.",
     }),
     isError: true,
   };

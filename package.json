@@ -1,6 +1,6 @@
 {
   "name": "agy-fast",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Claude Code plugin: batched search, atomic multi-hunk edits, symbol-aware outlines/slices and concurrent checks over MCP, sized to pass through context-mode untouched",
   "type": "module",
   "author": "inkwhite <714395048@qq.com>",

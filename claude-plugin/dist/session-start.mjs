@@ -367,9 +367,13 @@ function homeDir(env) {
 function isUsableAbsolute(p) {
   return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path2.isAbsolute(p.trim());
 }
+function isOwnPluginDataDir(p) {
+  const base = path2.basename(path2.resolve(p));
+  return /agy-fast/i.test(base);
+}
 function defaultCacheDir(env = process.env) {
   const data = env.CLAUDE_PLUGIN_DATA?.trim();
-  if (isUsableAbsolute(data)) return data;
+  if (isUsableAbsolute(data) && isOwnPluginDataDir(data)) return data;
   const home = homeDir(env);
   return home ? path2.join(home, ".claude", "cache", "agy-fast") : void 0;
 }
@@ -387,16 +391,16 @@ function applyClaudeCodeEnvDefaults(env = process.env) {
 function resolveHostTerms(env = process.env) {
   const inlineMaxBytes = resolveInlineMaxBytes(env);
   const capLabel = `${(inlineMaxBytes / 1e3).toFixed(1)}KB`;
-  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+  const rangedReadAdvice = "parallel Read(offset, limit) of ~120-200 lines (ranged Read bypasses context-mode's 4KB cap)";
   return {
     inlineMaxBytes,
     capLabel,
     rangedRead: "Read(offset, limit)",
     shell: "Bash",
     cwdNote: "cwd defaults to the project root; set it for paths outside",
-    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
+    bulkReadAdvice: `For more known lines, use ${rangedReadAdvice}.`,
     sliceTruncationTip: `
-[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`
+[tip: inline output is capped at ${capLabel}; read the rest with ${rangedReadAdvice}]`
   };
 }
 var HOST_TERMS = resolveHostTerms();
@@ -1527,7 +1531,7 @@ function isWorkLogEnabled(env) {
 function resolveWorkLogDir(env) {
   const explicit = env.AGY_FAST_WORK_LOG_DIR?.trim();
   if (explicit) return path5.resolve(explicit);
-  const cache = env.AGY_FAST_CACHE_DIR?.trim() || env.CLAUDE_PLUGIN_DATA?.trim();
+  const cache = env.AGY_FAST_CACHE_DIR?.trim() || defaultCacheDir(env);
   if (cache) return path5.join(path5.resolve(cache), "work-log");
   return path5.join(os4.homedir(), ".claude", "cache", "agy-fast", "work-log");
 }
@@ -1569,12 +1573,16 @@ function renderWorkLog(entries, cwd) {
         fileLast.delete(k);
         fileLast.set(k, f);
       }
-      if (e.verify) lastVerify = e.verify;
+      lastVerify = e.verify;
     } else {
       lastSummary = e.summary;
       for (const c of e.checks) {
         checkLast.delete(c.command);
         checkLast.set(c.command, c.status);
+      }
+      const allPassed = /^Checks: (\d+)\/\1 passed/.test(e.summary) && e.checks.every((c) => c.status === "PASS");
+      if (allPassed && lastVerify && lastVerify !== "PASS") {
+        lastVerify = void 0;
       }
     }
   }

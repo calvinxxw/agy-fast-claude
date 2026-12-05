@@ -45,11 +45,18 @@ describe("claude-host: limits", () => {
 });
 
 describe("claude-host: env defaults", () => {
-  it("points the cache at CLAUDE_PLUGIN_DATA", () => {
-    const data = path.resolve(os.tmpdir(), "plugin-data");
-    const env: NodeJS.ProcessEnv = { CLAUDE_PLUGIN_DATA: data };
+  it("points the cache at own CLAUDE_PLUGIN_DATA and rejects foreign plugin data dirs", () => {
+    const home = path.resolve(os.tmpdir(), "home-own");
+    const ownData = path.resolve(home, ".claude", "plugins", "data", "agy-fast-agy-fast");
+    const env: NodeJS.ProcessEnv = { CLAUDE_PLUGIN_DATA: ownData, HOME: home, USERPROFILE: home };
     applyClaudeCodeEnvDefaults(env);
-    assert.equal(env.AGY_FAST_CACHE_DIR, data);
+    assert.equal(env.AGY_FAST_CACHE_DIR, ownData);
+
+    // Another plugin's CLAUDE_PLUGIN_DATA (e.g. inherited inside ctx_execute) must not be reused.
+    const foreignData = path.resolve(home, ".claude", "plugins", "data", "context-mode-context-mode");
+    const envForeign: NodeJS.ProcessEnv = { CLAUDE_PLUGIN_DATA: foreignData, HOME: home, USERPROFILE: home };
+    applyClaudeCodeEnvDefaults(envForeign);
+    assert.equal(envForeign.AGY_FAST_CACHE_DIR, path.join(home, ".claude", "cache", "agy-fast"));
   });
 
   it("never overrides explicit settings and ignores unexpanded placeholders", () => {
@@ -79,7 +86,7 @@ describe("claude-host: snapshot git section", () => {
 });
 
 // Wording from other hosts; it must never reach a Claude Code model.
-const FOREIGN_WORDING = /read_file|run_command|call_mcp_tool|Antigravity|Desktop 2\.0|8800|8\.8KB|46KB/;
+const FOREIGN_WORDING = /read_file|edit_file|write_file|run_command|call_mcp_tool|Antigravity|Desktop 2\.0|8800|8\.8KB|46KB/;
 
 describe("claude-host: host terms", () => {
   it("names Claude Code's own tools and inline ceiling", () => {
@@ -100,6 +107,9 @@ describe("claude-host: server instructions", () => {
     assert.match(text, /ctx_execute/);
     assert.match(text, /ctx_batch/);
     assert.match(text, /hunks:\[\{target, replacement\}\]/);
+    assert.match(text, /ranged Read bypasses context-mode's 4KB cap/);
+    assert.match(text, /never bare Read or ctx_execute\(file:\)/);
+    assert.match(text, /Never stitch wc\/grep\/sed -n in Bash/);
     for (const tool of ["apply_edits", "batch_search", "quick_outline", "read_slices", "run_checks"]) {
       assert.match(text, new RegExp(tool));
     }

@@ -10,6 +10,7 @@ import {
   buildWorkLogEntry,
   readWorkLog,
   renderWorkLog,
+  resolveWorkLogDir,
   workLogFile,
   type WorkLogEntry,
 } from "../src/utils/work-log.js";
@@ -130,6 +131,52 @@ describe("work log", () => {
       t: i, tool: "apply_edits" as const, files: [`/w/${"x".repeat(60)}-${i}.ts`],
     }));
     assert.ok(Buffer.byteLength(renderWorkLog(many), "utf8") <= 900);
+  });
+
+  it("clears stale apply_edits verify after newer unverified edits or an all-pass run_checks", () => {
+    // Later unverified apply_edits supersedes an earlier FAIL verify.
+    const afterUnverifiedFail = renderWorkLog([
+      { t: 1, tool: "apply_edits", files: ["/w/a.ts"], verify: "FAIL" },
+      { t: 2, tool: "apply_edits", files: ["/w/b.ts"] },
+    ], path.resolve("/w"));
+    assert.match(afterUnverifiedFail, /Edited with apply_edits \(2, newest first\): b\.ts, a\.ts$/);
+    assert.doesNotMatch(afterUnverifiedFail, /last verify/);
+
+    // Later unverified apply_edits also supersedes an earlier PASS verify.
+    const afterUnverifiedPass = renderWorkLog([
+      { t: 1, tool: "apply_edits", files: ["/w/a.ts"], verify: "PASS" },
+      { t: 2, tool: "apply_edits", files: ["/w/b.ts"] },
+    ], path.resolve("/w"));
+    assert.doesNotMatch(afterUnverifiedPass, /last verify/);
+
+    // A newer all-pass run_checks clears a prior FAIL verify.
+    const afterAllPassChecks = renderWorkLog([
+      { t: 1, tool: "apply_edits", files: ["/w/a.ts"], verify: "FAIL" },
+      { t: 2, tool: "run_checks", summary: "Checks: 1/1 passed", checks: [{ command: "npm test", status: "PASS" }] },
+    ], path.resolve("/w"));
+    assert.doesNotMatch(afterAllPassChecks, /last verify: FAIL/);
+    assert.match(afterAllPassChecks, /PASS `npm test`/);
+
+    // A failing run_checks does not clear a prior FAIL verify.
+    const afterFailingChecks = renderWorkLog([
+      { t: 1, tool: "apply_edits", files: ["/w/a.ts"], verify: "FAIL" },
+      { t: 2, tool: "run_checks", summary: "Checks: 0/1 passed, 1 failed", checks: [{ command: "npm test", status: "FAIL" }] },
+    ], path.resolve("/w"));
+    assert.match(afterFailingChecks, /last verify: FAIL/);
+  });
+
+  it("ignores foreign plugin CLAUDE_PLUGIN_DATA when resolving work-log dir", () => {
+    const home = path.resolve(os.tmpdir(), "agy-wl-home");
+    const foreign = path.resolve(home, ".claude", "plugins", "data", "context-mode-context-mode");
+    const own = path.resolve(home, ".claude", "plugins", "data", "agy-fast-agy-fast");
+    assert.equal(
+      resolveWorkLogDir({ CLAUDE_PLUGIN_DATA: foreign, HOME: home, USERPROFILE: home }),
+      path.join(home, ".claude", "cache", "agy-fast", "work-log"),
+    );
+    assert.equal(
+      resolveWorkLogDir({ CLAUDE_PLUGIN_DATA: own, HOME: home, USERPROFILE: home }),
+      path.join(own, "work-log"),
+    );
   });
 
   it("hook appends to the session log; SessionStart shows it only after compact or resume", async () => {

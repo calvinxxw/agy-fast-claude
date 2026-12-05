@@ -74,10 +74,18 @@ function isUsableAbsolute(p: string | undefined): p is string {
   return typeof p === "string" && p.trim() !== "" && !p.includes("${") && path.isAbsolute(p.trim());
 }
 
-/** Cache/spill root when `AGY_FAST_CACHE_DIR` is unset: `CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast`. */
+function isOwnPluginDataDir(p: string): boolean {
+  // Claude Code names plugin data dirs `<plugin>-<marketplace>` (e.g. `agy-fast-agy-fast`).
+  // Reject another plugin's CLAUDE_PLUGIN_DATA (such as context-mode's when invoked via `--cli`
+  // inside ctx_execute) so spills and work logs never leak into a foreign plugin directory.
+  const base = path.basename(path.resolve(p));
+  return /agy-fast/i.test(base);
+}
+
+/** Cache/spill root when `AGY_FAST_CACHE_DIR` is unset: own `CLAUDE_PLUGIN_DATA`, else `~/.claude/cache/agy-fast`. */
 export function defaultCacheDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const data = env.CLAUDE_PLUGIN_DATA?.trim();
-  if (isUsableAbsolute(data)) return data;
+  if (isUsableAbsolute(data) && isOwnPluginDataDir(data)) return data;
   const home = homeDir(env);
   return home ? path.join(home, ".claude", "cache", "agy-fast") : undefined;
 }
@@ -128,17 +136,16 @@ export interface HostTerms {
 export function resolveHostTerms(env: NodeJS.ProcessEnv = process.env): HostTerms {
   const inlineMaxBytes = resolveInlineMaxBytes(env);
   const capLabel = `${(inlineMaxBytes / 1000).toFixed(1)}KB`;
-  // Hooks such as context-mode replace any built-in tool result over 4 KB (Read included),
-  // so long Read ranges are no cheaper than slices here: keep each one short.
-  const shortRead = "parallel Read(offset, limit) of ~60 lines each (context-mode replaces any result over 4KB)";
+  // context-mode denies/replaces bare Read over 4 KB, but exempts ranged Read(offset, limit).
+  const rangedReadAdvice = "parallel Read(offset, limit) of ~120-200 lines (ranged Read bypasses context-mode's 4KB cap)";
   return {
     inlineMaxBytes,
     capLabel,
     rangedRead: "Read(offset, limit)",
     shell: "Bash",
     cwdNote: "cwd defaults to the project root; set it for paths outside",
-    bulkReadAdvice: `For more known lines, use ${shortRead}.`,
-    sliceTruncationTip: `\n[tip: inline output is capped at ${capLabel}; read the rest with ${shortRead}]`,
+    bulkReadAdvice: `For more known lines, use ${rangedReadAdvice}.`,
+    sliceTruncationTip: `\n[tip: inline output is capped at ${capLabel}; read the rest with ${rangedReadAdvice}]`,
   };
 }
 
@@ -156,10 +163,10 @@ export function serverInstructions(terms: HostTerms): string {
     `agy-fast packs many small operations into one call. Split with context-mode: agy-fast edits, searches, outlines and pass/fail-checks the working tree; context-mode (ctx_execute, ctx_batch, ctx_search) digs through large output (logs, big JSON, web pages, one long command's full output). agy-fast results stay under ${terms.capLabel}, so context-mode passes them through unchanged.`,
     "- >=2 hunks or files, or edit + verify: apply_edits {cwd?, edits:[{path, hunks:[{target, replacement}]}], verify?:\"<cmd>\"}. target is the exact current text; a single {path, old_string, new_string} entry also works. One hunk in one file: Edit.",
     "- >=2 searches in one turn: batch_search {cwd?, queries:[{pattern, type?:\"regex\"(default)|\"text\"|\"glob\"|\"fuzzy\"|\"git\", path?, outputMode?:\"files_with_matches\"|\"count\"}]}. One search: Grep.",
-    `- Unknown file over ~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:[\"path:40-90\"]} or short ${terms.rangedRead} ranges (~60 lines; context-mode replaces larger results).`,
+    `- Unknown file >~300 lines: quick_outline {paths:[...]}, then read_slices {lineRanges:[\"path:40-90\"]} or ${terms.rangedRead} (~120-200 lines; ranged Read bypasses context-mode's 4KB cap, bare Read does not). Never stitch wc/grep/sed -n in Bash.`,
     "- Edit files with Edit or apply_edits, never with sed or a script inside ctx_execute or Bash: those skip the exact-target check and atomic rollback, and only apply_edits edits are kept in agy-fast's work log across compaction.",
     "- >=2 pass/fail commands (typecheck, lint, test, build): run_checks {commands:[{command, name?}], timeoutSec?} (default 60s, max 150s per call; a longer suite goes to Bash in the background; on Windows commands run under cmd.exe, so no bash syntax); it returns a pass line plus failures. A build or test run in Bash is cut to an excerpt by context-mode once it passes 4KB: when pass/fail is enough, use run_checks; to dig through one command's full output, use ctx_execute.",
-    `- A \"Full output saved: <path>\" footer: ${terms.rangedRead} on that path, or batch_search with path set to it.`,
+    `- A \"Full output saved: <path>\" footer: ${terms.rangedRead} or batch_search(path:<path>); never bare Read or ctx_execute(file:).`,
     "- cwd defaults to the project root; for paths outside it (e.g. a worktree in the scratchpad) set cwd to that project.",
   ].join("\n");
 }

@@ -684,7 +684,7 @@ describe("apply_edits", () => {
     assert.match(boolRes.text, /edits\[1\]: received boolean \(true\)/);
     assert.match(boolRes.text, /Do NOT retry the same apply_edits payload/);
     assert.match(boolRes.text, /Use apply_edits again for the next batch/);
-    assert.match(boolRes.text, /edit_file/);
+    assert.match(boolRes.text, /Edit \/ Write/);
 
     const nullRes = await runApplyEdits({
       cwd: tmpDir,
@@ -744,7 +744,7 @@ describe("apply_edits", () => {
       assert.match(emptyRes.text, /nested argument serialization corruption/i);
       assert.match(emptyRes.text, /edits: received array \(len=0\)/);
       assert.match(emptyRes.text, /Do NOT retry the same apply_edits payload/);
-      assert.match(emptyRes.text, /edit_file/);
+      assert.match(emptyRes.text, /Edit \/ Write/);
     }
 
     for (const [lit, expectedLabel] of [

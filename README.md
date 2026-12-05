@@ -50,7 +50,7 @@ To try a local checkout: `claude --plugin-dir /path/to/agy-fast-claude/claude-pl
 | :--- | :--- |
 | Two or more edit hunks or files, or edit + verify | `apply_edits` |
 | Two or more searches in one turn | `batch_search` |
-| Outline of an unknown file over ~300 lines | `quick_outline`, then `read_slices` or short `Read(offset, limit)` ranges |
+| Outline of an unknown file over ~300 lines | `quick_outline`, then `read_slices` or ranged `Read(offset, limit)` |
 | Two or more pass/fail commands (typecheck, lint, test, build) | `run_checks` |
 | Digging through one large output (logs, big JSON, web pages, one command's full output) | context-mode's `ctx_execute` / `ctx_search` |
 | A single edit or search | Built-in `Edit` / `Grep` |
