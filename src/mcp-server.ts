@@ -1,6 +1,6 @@
 import { applyClaudeCodeEnvDefaults } from "./utils/claude-host.js";
 import { runAgyFastCli } from "./cli-runner.js";
-import { readStatsEntries, renderStatsReport, resolveStatsDir } from "./utils/token-stats.js";
+import { readStatsEntries, renderStatsReport, resolveStatsReportDir } from "./utils/token-stats.js";
 import {
   createAgyFastServer,
   parseMcpServerCliArgs,
@@ -22,6 +22,14 @@ export {
 } from "./mcp-server-core.js";
 
 function main(): void {
+  if (process.argv[2] === "--stats") {
+    // Resolved before applyClaudeCodeEnvDefaults, which would pin AGY_FAST_CACHE_DIR to the
+    // fallback cache when run from a terminal without CLAUDE_PLUGIN_DATA.
+    void readStatsEntries(resolveStatsReportDir(process.env)).then((entries) => {
+      process.stdout.write(renderStatsReport(entries));
+    });
+    return;
+  }
   // Claude Code plugin: point cache/spills at CLAUDE_PLUGIN_DATA.
   applyClaudeCodeEnvDefaults(process.env);
   if (process.argv[2] === "--cli") {
@@ -37,13 +45,6 @@ function main(): void {
       });
     return;
   }
-  if (process.argv[2] === "--stats") {
-    void readStatsEntries(resolveStatsDir(process.env)).then((entries) => {
-      process.stdout.write(renderStatsReport(entries));
-    });
-    return;
-  }
-
   const cliParsed = parseMcpServerCliArgs(process.argv.slice(2), process.env);
   if (!cliParsed.ok) {
     process.stderr.write(`Error: ${cliParsed.error}\n`);

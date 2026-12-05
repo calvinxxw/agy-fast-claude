@@ -35,6 +35,53 @@ export function resolveStatsDir(env: NodeJS.ProcessEnv): string {
   return path.join(os.homedir(), ".claude", "cache", "agy-fast");
 }
 
+function claudeConfigDir(env: NodeJS.ProcessEnv): string | undefined {
+  const configured = env.CLAUDE_CONFIG_DIR?.trim();
+  if (configured && path.isAbsolute(configured)) return configured;
+  const home =
+    (process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE)?.trim() ||
+    os.homedir();
+  return home ? path.join(home, ".claude") : undefined;
+}
+
+/**
+ * Directory `--stats` reads. Run from a terminal, Claude Code's CLAUDE_PLUGIN_DATA is unset, so
+ * resolveStatsDir would point at the fallback cache while the server recorded into the plugin data
+ * dir. Call this BEFORE applyClaudeCodeEnvDefaults. Order: AGY_FAST_STATS_DIR, a user-set
+ * AGY_FAST_CACHE_DIR, our own CLAUDE_PLUGIN_DATA, then the most recently written
+ * <config>/plugins/data/*agy-fast*\/stats.jsonl, else resolveStatsDir.
+ */
+export function resolveStatsReportDir(env: NodeJS.ProcessEnv): string {
+  if (env.AGY_FAST_STATS_DIR?.trim() || env.AGY_FAST_CACHE_DIR?.trim()) return resolveStatsDir(env);
+  const own = defaultCacheDir(env);
+  if (own && env.CLAUDE_PLUGIN_DATA?.trim() && path.resolve(own) === path.resolve(env.CLAUDE_PLUGIN_DATA.trim())) {
+    return path.resolve(own);
+  }
+  const config = claudeConfigDir(env);
+  if (config) {
+    const dataRoot = path.join(config, "plugins", "data");
+    let best: { dir: string; mtime: number } | undefined;
+    let names: string[] = [];
+    try {
+      names = fsSync.readdirSync(dataRoot);
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      if (!/agy-fast/i.test(name)) continue;
+      const dir = path.join(dataRoot, name);
+      try {
+        const mtime = fsSync.statSync(path.join(dir, STATS_FILE)).mtimeMs;
+        if (!best || mtime > best.mtime) best = { dir, mtime };
+      } catch {
+        // no stats file in this dir
+      }
+    }
+    if (best) return best.dir;
+  }
+  return resolveStatsDir(env);
+}
+
 /** The entry for one call; raw never drops below sent (a tip or footer can make sent larger). */
 export function buildStatsEntry(
   tool: string,

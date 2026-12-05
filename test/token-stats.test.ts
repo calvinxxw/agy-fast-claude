@@ -12,6 +12,7 @@ import {
   readStatsEntries,
   renderStatsReport,
   resolveStatsDir,
+  resolveStatsReportDir,
 } from "../src/utils/token-stats.js";
 
 const tmpDirs: string[] = [];
@@ -42,6 +43,31 @@ describe("token-stats", () => {
     assert.equal(isStatsEnabled({}), true);
     const dir = path.resolve("some-dir");
     assert.equal(resolveStatsDir({ AGY_FAST_STATS_DIR: dir }), dir);
+  });
+
+  it("--stats finds the plugin data dir when CLAUDE_PLUGIN_DATA is unset", async () => {
+    const config = await makeTmp();
+    const data = path.join(config, "plugins", "data");
+    const ours = path.join(data, "agy-fast-agy-fast");
+    const older = path.join(data, "agy-fast-other");
+    const foreign = path.join(data, "context-mode-context-mode");
+    for (const d of [ours, older, foreign]) await fs.mkdir(d, { recursive: true });
+    await appendStatsEntry(older, { t: 1, tool: "x", raw: 1, sent: 1 });
+    await fs.utimes(path.join(older, "stats.jsonl"), 1, 1);
+    await appendStatsEntry(ours, { t: 2, tool: "x", raw: 1, sent: 1 });
+    await fs.writeFile(path.join(foreign, "stats.jsonl"), "");
+    const env = { CLAUDE_CONFIG_DIR: config };
+    assert.equal(resolveStatsReportDir(env), ours);
+    // explicit settings and our own CLAUDE_PLUGIN_DATA still win
+    const explicit = path.resolve("explicit-stats");
+    assert.equal(resolveStatsReportDir({ ...env, AGY_FAST_STATS_DIR: explicit }), explicit);
+    assert.equal(resolveStatsReportDir({ ...env, CLAUDE_PLUGIN_DATA: older }), older);
+    // nothing recorded anywhere: same answer as resolveStatsDir
+    const empty = await makeTmp();
+    assert.equal(
+      resolveStatsReportDir({ CLAUDE_CONFIG_DIR: empty, HOME: empty, USERPROFILE: empty }),
+      resolveStatsDir({ CLAUDE_CONFIG_DIR: empty, HOME: empty, USERPROFILE: empty }),
+    );
   });
 
   it("appends, reads back and skips torn lines", async () => {

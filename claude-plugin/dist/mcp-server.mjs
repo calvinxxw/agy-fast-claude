@@ -12137,6 +12137,41 @@ function resolveStatsDir(env) {
   if (cache) return path8.resolve(cache);
   return path8.join(os5.homedir(), ".claude", "cache", "agy-fast");
 }
+function claudeConfigDir(env) {
+  const configured = env.CLAUDE_CONFIG_DIR?.trim();
+  if (configured && path8.isAbsolute(configured)) return configured;
+  const home = (process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE)?.trim() || os5.homedir();
+  return home ? path8.join(home, ".claude") : void 0;
+}
+function resolveStatsReportDir(env) {
+  if (env.AGY_FAST_STATS_DIR?.trim() || env.AGY_FAST_CACHE_DIR?.trim()) return resolveStatsDir(env);
+  const own = defaultCacheDir(env);
+  if (own && env.CLAUDE_PLUGIN_DATA?.trim() && path8.resolve(own) === path8.resolve(env.CLAUDE_PLUGIN_DATA.trim())) {
+    return path8.resolve(own);
+  }
+  const config = claudeConfigDir(env);
+  if (config) {
+    const dataRoot = path8.join(config, "plugins", "data");
+    let best;
+    let names = [];
+    try {
+      names = fsSync.readdirSync(dataRoot);
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      if (!/agy-fast/i.test(name)) continue;
+      const dir = path8.join(dataRoot, name);
+      try {
+        const mtime = fsSync.statSync(path8.join(dir, STATS_FILE)).mtimeMs;
+        if (!best || mtime > best.mtime) best = { dir, mtime };
+      } catch {
+      }
+    }
+    if (best) return best.dir;
+  }
+  return resolveStatsDir(env);
+}
 function buildStatsEntry(tool, text, rawBytes, isError, now = Date.now()) {
   const sent = Buffer.byteLength(text, "utf8");
   const raw = typeof rawBytes === "number" && Number.isFinite(rawBytes) && rawBytes > sent ? Math.trunc(rawBytes) : sent;
@@ -13001,7 +13036,7 @@ function detectPluginInstallDir(candidateDir, scriptPluginRoot, env = process.en
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = true ? "0.4.7" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.4.8" : "0.0.0-dev";
 var DEFAULT_PLUGIN_ROOT = path10.resolve(
   path10.dirname(fileURLToPath2(import.meta.url)),
   ".."
@@ -13714,6 +13749,12 @@ function createAgyFastServer(options = {}) {
 
 // src/mcp-server.ts
 function main() {
+  if (process.argv[2] === "--stats") {
+    void readStatsEntries(resolveStatsReportDir(process.env)).then((entries) => {
+      process.stdout.write(renderStatsReport(entries));
+    });
+    return;
+  }
   applyClaudeCodeEnvDefaults(process.env);
   if (process.argv[2] === "--cli") {
     void runAgyFastCli(process.argv.slice(3)).then((code) => {
@@ -13724,12 +13765,6 @@ function main() {
 `
       );
       process.exitCode = 1;
-    });
-    return;
-  }
-  if (process.argv[2] === "--stats") {
-    void readStatsEntries(resolveStatsDir(process.env)).then((entries) => {
-      process.stdout.write(renderStatsReport(entries));
     });
     return;
   }
