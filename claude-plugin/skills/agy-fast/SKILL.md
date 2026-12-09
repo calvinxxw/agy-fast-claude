@@ -12,7 +12,7 @@ The MCP server `fast` exposes five tools as `mcp__plugin_agy-fast_fast__<tool>`.
 | Task | Tool |
 | :--- | :--- |
 | 1 search | built-in `Grep` / `Glob` |
-| ≥2 text/regex/glob/fuzzy/read-only `git` queries in the same turn | `batch_search` — pack them all in one call; start broad with `outputMode: "files_with_matches"` or `"count"` |
+| ≥2 text/regex/glob/fuzzy/`symbol`/`related`/read-only `git` queries in the same turn | `batch_search` — pack them all in one call; start broad with `outputMode: "files_with_matches"` or `"count"` |
 | Known file and range | built-in `Read(offset, limit)` (~120–200 lines; ranged `Read` bypasses context-mode's 4 KB cap, whereas bare `Read` over 4 KB is denied or replaced) |
 | Unknown file over ~300 lines | `quick_outline` (max 40 paths), then `read_slices` or `Read(offset, limit)` ranges it names — never stitch `wc -l`/`grep`/`sed -n` in `Bash` |
 | A few tiny (≤120 line) slices alongside outlines | `read_slices` |
@@ -48,11 +48,11 @@ node "${CLAUDE_SKILL_DIR}/../../dist/mcp-server.mjs" --cli edit --best-effort --
 
 ## Schemas (short)
 
-- `batch_search`: `{ cwd?, queries: [{ type: "text"|"regex"|"glob"|"fuzzy"|"git", pattern, path?, glob?, fileType?, multiline?, outputMode?: "content"|"files_with_matches"|"count", sortBy?, caseSensitive?, contextLines?: 0..10, maxResults?: 1..200 }], maxChars? }` (1–20 queries; `glob` needs a pattern such as `"*"`; git is read-only)
+- `batch_search`: `{ cwd?, queries: [{ type?: "regex"(default)|"text"|"glob"|"fuzzy"|"git"|"symbol"|"related", pattern, path?, glob?, fileType?, multiline?, enclosing?, outputMode?: "content"|"files_with_matches"|"count", sortBy?, caseSensitive?, contextLines?: 0..20, maxResults?: 1..200 }], maxChars? }` (1–20 queries; `glob` needs a pattern such as `"*"`; git is read-only; `symbol` finds definitions first, `related` lists a file's imports, tests and co-changed files, `enclosing: true` expands a match to its function/class; lockfiles, `*.min.*` and `*.map` are skipped unless a `glob` or single-file `path` names them)
 - `apply_edits`: `{ cwd?, edits: [{ path, hunks?: [{ target, replacement, startLine?, endLine?, replaceAll? }], create?: string, overwrite?: boolean }], dryRun?, bestEffort?, diff?, verify?: string, verifyTimeoutSec?, maxVerifyChars? }` (1–50 files; `create` XOR `hunks`; an entry in the built-in Edit shape `{ file_path|path, old_string, new_string, replace_all? }` counts as one hunk)
-- `quick_outline`: `{ cwd?, paths: string[], maxChars? }` (max 40)
-- `read_slices`: `{ cwd?, outlines?: string[], slices?: [{ path, ranges: [[start, end], ...] }], lineRanges?: ["path:s-e,s2-e2"], maxChars? }`
-- `run_checks`: `{ cwd?, commands: [{ name?, command, cwd?, timeoutSec? }], concurrency?: 1..8, timeoutSec?, outputMode?: "compact"|"full", maxChars? }` (1–12; on Windows each command runs under cmd.exe, not Git Bash, so write `npm test`-style commands without bash syntax)
+- `quick_outline`: `{ cwd?, paths: string[], mode?: "outline"|"skeleton", maxChars? }` (max 40; `skeleton` = signatures only, bodies elided)
+- `read_slices`: `{ cwd?, outlines?: string[], symbols?: ["path::name", "path::Class.method"], slices?: [{ path, ranges: [[start, end], ...] }], lineRanges?: ["path:s-e,s2-e2"], maxChars? }`
+- `run_checks`: `{ cwd?, commands: [{ name?, command, cwd?, timeoutSec? }], concurrency?: 1..8, failFast?: boolean, timeoutSec?, outputMode?: "compact"|"full", maxChars? }` (1–12; `failFast` aborts the rest on the first failure; `CI=1` is set unless you set `CI`; on Windows each command runs under cmd.exe, not Git Bash, so write `npm test`-style commands without bash syntax)
 
 ## Settings (environment)
 
