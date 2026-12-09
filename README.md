@@ -60,9 +60,9 @@ Edit files with `Edit` or `apply_edits`, not with `sed` inside a shell or `ctx_e
 ## The 5 MCP tools
 
 ### `batch_search`: concurrent code, path and read-only git search
-- Up to 20 queries per call: `text`, `regex`, `glob`, `fuzzy` paths and read-only `git` (`status`, `diff`, `log`, `show`, `blame`, `ls-files`, ...), each with its own `path`.
+- Up to 20 queries per call: `text`, `regex`, `glob`, `fuzzy` paths, `symbol` (definition-first lookup), `related` (imports, tests and co-changed files of a file) and read-only `git` (`status`, `diff`, `log`, `show`, `blame`, `ls-files`, `grep`, `rev-list`, `cat-file`, ...), each with its own `path`. `enclosing: true` expands a match to its function or class.
 - Filters: `fileType`, `glob`, `outputMode` (`content` | `files_with_matches` | `count`), `multiline`, `sortBy: "mtime"` for globs.
-- Uses `rg` when installed, with a Node.js fallback.
+- Uses `rg` when installed, with a Node.js fallback. Lockfiles, `*.min.*` and `*.map` are skipped unless a `glob` or a single-file `path` asks for them.
 
 ### `apply_edits`: atomic multi-hunk, multi-file edits plus verify
 - Up to 50 files per call. Every hunk is validated in memory before anything is written; on error no file changes. `bestEffort: true` commits valid files one by one and returns snippets for the failed ones.
@@ -72,16 +72,16 @@ Edit files with `Edit` or `apply_edits`, not with `sed` inside a shell or `ctx_e
 - Also accepts the built-in Edit shape `{ file_path, old_string, new_string }` as one hunk.
 
 ### `quick_outline`: symbol outlines
-- Up to 40 files per call. Exact `[startLine, endLine]` symbol and section maps for TypeScript/JavaScript, HTML/Vue/Svelte, CSS/SCSS/Less, Python, GDScript, Go, Rust, Java/Kotlin/C#/Swift/C/C++, Shell, Markdown and JSON/YAML. It is a fast lexical index, not an AST or LSP.
+- Up to 40 files per call. Exact `[startLine, endLine]` symbol and section maps for TypeScript/JavaScript, HTML/Vue/Svelte, CSS/SCSS/Less, Python, GDScript, Go, Rust, Java/Kotlin/C#/Swift/C/C++, Shell, Markdown and JSON/YAML. It is a fast lexical index, not an AST or LSP. `mode: "skeleton"` returns signatures only, with bodies elided.
 
 ### `read_slices`: outlines plus targeted line ranges
-- Outlines and small `[start, end]` slices (or `lineRanges: ["path:40-90"]`) in one call.
+- Outlines and small `[start, end]` slices (or `lineRanges: ["path:40-90"]`) in one call. `symbols: ["path::name", "path::Class.method"]` reads symbol bodies directly.
 
 ### `run_checks`: concurrent build, lint and test runner
 - Up to 12 non-interactive commands per call, `concurrency` 1–8, per-command timeouts up to 150 s within a 150 s call budget. A longer suite belongs in a background `Bash` call.
 - `compact` (default) reduces passing commands to one line and folds large failures head-and-tail so the first error and the final summary both survive; `full` keeps all output.
 - On Windows commands run under `cmd.exe`, not Git Bash, so write them without bash syntax.
-- The result has `isError: true` when any command failed, timed out or did not run.
+- The result has `isError: true` when any command failed, timed out or did not run. `failFast: true` aborts in-flight commands on the first failure and marks queued ones as not run. `CI=1` is set unless you set `CI` yourself (an empty `CI=` clears it). Failing output gets the surrounding source lines of structured errors appended when budget allows.
 
 When a result has to be cut to fit, the full output is saved and the result ends with `Full output saved: <path>`; open it with `Read(offset, limit)` or `batch_search` on that path.
 
