@@ -3251,7 +3251,8 @@ describe("read_slices", () => {
         cwd: symDir,
         symbols: ["C:\\nonexistent-agy-dir\\sample.py::foo"],
       });
-      assert.equal(winSym.isError, false);
+      // Nothing readable came back, so this fork flags the call as failed
+      assert.equal(winSym.isError, true);
       assert.match(winSym.text, /## Symbols:.*sample\.py\nERROR:/);
 
       // 8. Corrupted literals & malformed inputs preserve circuit breaker and example hint
@@ -3982,6 +3983,55 @@ describe("read_slices", () => {
       assert.match(bothOver.text, /parallel Read\(offset, limit\)/);
     } finally {
       await fs.rm(truncDir, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts OpenAI strict-schema null selectors/mode (#237) while preserving corrupted_literal guard when all selectors are null", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-fast-slices-strict-"));
+    try {
+      await fs.writeFile(
+        path.join(dir, "sample.ts"),
+        "export function alpha() {\n  return 1;\n}\n",
+        "utf8",
+      );
+
+      const sliceRes = await runReadSlices({
+        cwd: dir,
+        lineRanges: ["sample.ts:1-3"],
+        outlines: null as unknown as string[],
+        slices: null as unknown as undefined,
+        symbols: null as unknown as string[],
+        maxChars: null as unknown as number,
+      });
+      assert.equal(sliceRes.isError, false, sliceRes.text);
+      assert.match(sliceRes.text, /export function alpha/);
+
+      const allNullRes = await runReadSlices({
+        cwd: dir,
+        outlines: null as unknown as string[],
+        slices: null as unknown as undefined,
+      });
+      assert.equal(allNullRes.isError, true);
+      assert.match(allNullRes.text, /nested argument serialization corruption detected/);
+
+      const outlineNullMode = await runQuickOutline({
+        cwd: dir,
+        paths: ["sample.ts"],
+        mode: null as unknown as "outline",
+        maxChars: null as unknown as number,
+      });
+      assert.equal(outlineNullMode.isError, false, outlineNullMode.text);
+      assert.match(outlineNullMode.text, /\[function\] alpha/);
+
+      const outlineEmptyMode = await runQuickOutline({
+        cwd: dir,
+        paths: ["sample.ts"],
+        mode: "" as unknown as "outline",
+      });
+      assert.equal(outlineEmptyMode.isError, false, outlineEmptyMode.text);
+      assert.match(outlineEmptyMode.text, /\[function\] alpha/);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
     }
   });
 });

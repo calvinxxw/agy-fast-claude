@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
+### Changed
+
+- **Merged upstream `INK-Q/agy-fast` v0.4.0** (see the `[0.4.0]` entry in upstream's CHANGELOG). Carried over: the workspace outline cache shared by `quick_outline` / `read_slices` / `batch_search(enclosing)`, "did you mean" path suggestions on ENOENT, the shared `.gitignore` / `.ignore` / `.rgignore` engine for file walking and the SessionStart layout, nested workspace rules indexing, failure-first `run_checks` overflow, strict-schema `null` tolerance in `apply_edits` / `read_slices`, and the other search and CLI fixes.
+- Upstream parts that only serve Antigravity stay out, as in 0.4.9: the Swarm `GEMINI.md` injection, the compact rules profile, Node-path pinning and `.ps1` shims, the installer scripts, the updater, `benchmark`, `rules/AGENTS.md`, and the localized READMEs.
+- Kept this fork's own behavior where both sides changed the same code: `claude-host` terms and `alwaysLoad` handling, byte-savings stats, `isError` when every `batch_search` query or every `read_slices` section fails.
+
 ## [0.4.9] - 2026-12-09
 
 ### Changed

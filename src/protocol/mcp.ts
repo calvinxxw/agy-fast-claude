@@ -80,6 +80,7 @@ export class McpStdioServer {
     toolName: string,
     args: Record<string, unknown>,
   ) => boolean;
+  private readonly toolDefinitionMeta?: () => Record<string, unknown> | undefined;
   private readonly onInitialize?: (info: {
     clientInfo?: McpClientInfo;
     protocolVersion: string;
@@ -115,6 +116,8 @@ export class McpStdioServer {
       clientInfo?: McpClientInfo;
       protocolVersion: string;
     }) => void;
+    // Optional `_meta` merged into every tools/list entry (evaluated per request, after initialize).
+    toolDefinitionMeta?: () => Record<string, unknown> | undefined;
     rootsTimeoutMs?: number;
     maxFrameBytes?: number;
     // MCP `instructions` returned from initialize (omitted when empty).
@@ -127,6 +130,7 @@ export class McpStdioServer {
     this.onToolResult = options.onToolResult;
     this.shouldRequestRoots = options.shouldRequestRoots;
     this.onInitialize = options.onInitialize;
+    this.toolDefinitionMeta = options.toolDefinitionMeta;
     this.rootsTimeoutMs =
       typeof options.rootsTimeoutMs === "number" &&
       Number.isFinite(options.rootsTimeoutMs) &&
@@ -394,9 +398,11 @@ export class McpStdioServer {
     }
 
     if (method === "tools/list") {
-      const definitions = [...this.tools.values()].map((t) =>
-        typeof t.definition === "function" ? t.definition() : t.definition,
-      );
+      const extraMeta = this.toolDefinitionMeta?.();
+      const definitions = [...this.tools.values()].map((t) => {
+        const def = typeof t.definition === "function" ? t.definition() : t.definition;
+        return extraMeta ? { ...def, _meta: { ...def._meta, ...extraMeta } } : def;
+      });
       return { jsonrpc: "2.0", id, result: { tools: definitions } };
     }
 
