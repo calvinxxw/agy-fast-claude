@@ -2119,6 +2119,14 @@ function compactLongFailureLines(lines, maxChars) {
   for (let i = tailStart; i < lines.length; i++) {
     keepIndices.add(i);
   }
+  if (firstErrorLineIdx !== -1 && /^\s*(?:Test Files|Tests)\s+\d+ failed\b/.test(lines[firstErrorLineIdx])) {
+    const tallyIdx = firstErrorLineIdx;
+    const namedErrorIdx = lines.findIndex((l, i) => i > tallyIdx && /^\s*(?:[A-Z]\w*)?Error:\s/.test(l));
+    if (namedErrorIdx !== -1) {
+      firstErrorLineIdx = namedErrorIdx;
+      keepIndices.add(namedErrorIdx);
+    }
+  }
   if (firstErrorLineIdx === -1) {
     const allIndices = Array.from({ length: lines.length }, (_, idx) => idx);
     const tailPacked2 = packTailIndices(lines, allIndices, limit, true, true);
@@ -24997,7 +25005,7 @@ function inferCwdFromAllAbsoluteToolArgs(toolName, args, platform = process.plat
 }
 
 // src/mcp-server-core.ts
-var SERVER_VERSION = true ? "0.5.0" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.5.1" : "0.0.0-dev";
 var DEFAULT_PLUGIN_ROOT = path18.resolve(
   path18.dirname(fileURLToPath2(import.meta.url)),
   ".."

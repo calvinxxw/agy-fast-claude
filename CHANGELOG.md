@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+
+- Truncated `run_checks` output kept the vitest tally (`Test Files  1 failed`) and dropped the `Error:` line that explains the failure. When the first error-like line is such a tally, the excerpt now anchors on the next named error.
+
 ## [0.5.0] - 2026-12-19
 
 ### Changed

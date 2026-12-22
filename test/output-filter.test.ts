@@ -12,6 +12,42 @@ import {
 } from "../src/utils/output-filter.js";
 
 describe("output-filter", () => {
+  it("keeps the named error when a vitest tally precedes it in truncated output", () => {
+    const stdout = [
+      " RUN  v5.1.2 /repo",
+      "",
+      " ❯ tests/ui.test.ts (0 test)",
+      "",
+      " Test Files  1 failed (1)",
+      "      Tests  no tests",
+      "   Start at  10:38:57",
+      "   Duration  1.11s (environment 99%, worker 1%)",
+    ].join("\n");
+    const stderr = [
+      "⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯",
+      "",
+      " FAIL  tests/ui.test.ts [ tests/ui.test.ts ]",
+      'Error: Failed to resolve import "../src/ui/app" from "tests/ui.test.ts".',
+      "  Plugin: vite:import-analysis",
+      ...Array.from(
+        { length: 12 },
+        (_, i) => ` ❯ frame${i} node_modules/vite/dist/node/chunks/node.js:${9000 + i}:14`,
+      ),
+    ].join("\n");
+
+    for (const maxChars of [400, 600, 800]) {
+      const out = formatCompactCommandOutput({
+        stdout,
+        stderr,
+        exitCode: 1,
+        timedOut: false,
+        maxChars,
+      });
+      assert.match(out, /Error: Failed to resolve import/, `maxChars=${maxChars}`);
+      assert.ok(out.length <= maxChars, `maxChars=${maxChars} got ${out.length}`);
+    }
+  });
+
   it("computeWaterFillBudgets allocates exact water-filling shares across edge cases", () => {
     assert.deepEqual(computeWaterFillBudgets([], 100), []);
     assert.deepEqual(computeWaterFillBudgets([10, 20], 0), [0, 0]);

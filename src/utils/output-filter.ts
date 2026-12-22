@@ -879,6 +879,16 @@ function compactLongFailureLines(lines: string[], maxChars: number): string {
   }
 
   // No real error markers found: fill backward from the very end across all lines
+  // A runner's tally ("Test Files  1 failed (1)") is not the reason: anchor on the named error after it.
+  if (firstErrorLineIdx !== -1 && /^\s*(?:Test Files|Tests)\s+\d+ failed\b/.test(lines[firstErrorLineIdx]!)) {
+    const tallyIdx = firstErrorLineIdx;
+    const namedErrorIdx = lines.findIndex((l, i) => i > tallyIdx && /^\s*(?:[A-Z]\w*)?Error:\s/.test(l));
+    if (namedErrorIdx !== -1) {
+      firstErrorLineIdx = namedErrorIdx;
+      keepIndices.add(namedErrorIdx);
+    }
+  }
+
   if (firstErrorLineIdx === -1) {
     const allIndices = Array.from({ length: lines.length }, (_, idx) => idx);
     const tailPacked = packTailIndices(lines, allIndices, limit, true, true);
